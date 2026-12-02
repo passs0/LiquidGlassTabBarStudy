@@ -64,7 +64,6 @@ public final class LiquidGlassTabBarView: NSView {
 
             let clear = NSGlassEffectView()
             clear.style = .clear
-            clear.tintColor = NSColor.black.withAlphaComponent(0.22)
             clear.alphaValue = 0
             self.backdropView = clear
         } else {
@@ -169,8 +168,8 @@ public final class LiquidGlassTabBarView: NSView {
             outerGlassView.topAnchor.constraint(equalTo: hostContent.topAnchor, constant: 10),
             outerGlassView.bottomAnchor.constraint(equalTo: hostContent.bottomAnchor, constant: -10),
 
-            unlensedRow.leadingAnchor.constraint(equalTo: outerContent.leadingAnchor, constant: 6),
-            unlensedRow.trailingAnchor.constraint(equalTo: outerContent.trailingAnchor, constant: -6),
+            unlensedRow.leadingAnchor.constraint(equalTo: outerContent.leadingAnchor, constant: 4),
+            unlensedRow.trailingAnchor.constraint(equalTo: outerContent.trailingAnchor, constant: -4),
             unlensedRow.topAnchor.constraint(equalTo: outerContent.topAnchor),
             unlensedRow.bottomAnchor.constraint(equalTo: outerContent.bottomAnchor)
         ])
@@ -211,7 +210,7 @@ public final class LiquidGlassTabBarView: NSView {
             glass.cornerRadius = bounds.height * 0.5
         }
         let slotWidth = tabSlotWidth
-        let center = 6 + (CGFloat(selectedIndex) + 0.5) * slotWidth
+        let center = 4 + (CGFloat(selectedIndex) + 0.5) * slotWidth
         if currentLensCenterX == 0 {
             currentLensCenterX = center
             targetLensCenterX = center
@@ -221,8 +220,8 @@ public final class LiquidGlassTabBarView: NSView {
     }
 
     private func refreshLensedTexture() {
-        guard let surfaceView, let device = surfaceView.device, bounds.width > 12, bounds.height > 0 else { return }
-        let iconsFrameInBar = CGRect(x: 6, y: 0, width: bounds.width - 12, height: bounds.height)
+        guard let surfaceView, let device = surfaceView.device, bounds.width > 8, bounds.height > 0 else { return }
+        let iconsFrameInBar = CGRect(x: 4, y: 0, width: bounds.width - 8, height: bounds.height)
         lensedRow.frame = iconsFrameInBar
         lensedRow.layoutSubtreeIfNeeded()
 
@@ -243,12 +242,12 @@ public final class LiquidGlassTabBarView: NSView {
     }
 
     private var tabSlotWidth: CGFloat {
-        max(1, (bounds.width - 12) / CGFloat(max(1, items.count)))
+        max(1, (bounds.width - 8) / CGFloat(max(1, items.count)))
     }
 
     private func renderLens() {
         let slotWidth = tabSlotWidth
-        let restingSize = CGSize(width: slotWidth - 6, height: max(20, bounds.height - 8))
+        let restingSize = CGSize(width: slotWidth - 4, height: max(20, bounds.height - 8))
         let activeSize = CGSize(width: slotWidth + 14, height: bounds.height + 10)
 
         let w = restingSize.width + (activeSize.width - restingSize.width) * interactionProgress
@@ -366,7 +365,7 @@ public final class LiquidGlassTabBarView: NSView {
         isDragging = false
         targetInteractionProgress = 0.0
         let localX = convert(event.locationInWindow, from: nil).x
-        let raw = Int(floor((localX - 6) / tabSlotWidth))
+        let raw = Int(floor((localX - 4) / tabSlotWidth))
         let clamped = max(0, min(raw, items.count - 1))
         select(index: clamped)
         startAnimationLoop()
@@ -374,14 +373,14 @@ public final class LiquidGlassTabBarView: NSView {
 
     private func updateDrag(with event: NSEvent) {
         let localX = convert(event.locationInWindow, from: nil).x
-        let minX = 6 + tabSlotWidth * 0.5
-        let maxX = bounds.width - 6 - tabSlotWidth * 0.5
+        let minX = 4 + tabSlotWidth * 0.5
+        let maxX = bounds.width - 4 - tabSlotWidth * 0.5
         targetLensCenterX = max(minX, min(localX, maxX))
     }
 
     private func select(index: Int) {
         selectedIndex = index
-        targetLensCenterX = 6 + (CGFloat(index) + 0.5) * tabSlotWidth
+        targetLensCenterX = 4 + (CGFloat(index) + 0.5) * tabSlotWidth
         onSelect?(index, items[index])
     }
 
