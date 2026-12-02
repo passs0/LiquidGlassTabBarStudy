@@ -2,20 +2,26 @@ import AppKit
 import Metal
 import MetalKit
 
-/// Represents a captured offscreen layer (e.g., tab icons + badges) that the
-/// Metal lens shader refracts and disperses when sliding over it.
+/// Captures an `NSView` (e.g. the tab icons stack) into a Retina `MTLTexture`
+/// with exact coordinate mapping into the lens view.
 @MainActor
 public struct LiquidGlassLensContentSource {
     public let texture: MTLTexture
-    public let frameInBar: CGRect
+    public let contentFrameInLens: CGRect
 
-    public init(texture: MTLTexture, frameInBar: CGRect) {
+    public init(texture: MTLTexture, contentFrameInLens: CGRect) {
         self.texture = texture
-        self.frameInBar = frameInBar
+        self.contentFrameInLens = contentFrameInLens
     }
 
-    /// Captures an `NSView` (such as the tab icons stack) into a Retina `MTLTexture`.
-    public static func capture(view: NSView, inBarBounds bounds: CGRect, device: MTLDevice, scale: CGFloat) -> LiquidGlassLensContentSource? {
+    public static func capture(
+        view: NSView,
+        frameInLens: CGRect,
+        device: MTLDevice,
+        scale: CGFloat
+    ) -> LiquidGlassLensContentSource? {
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
         let widthPx = max(1, Int(ceil(bounds.width * scale)))
         let heightPx = max(1, Int(ceil(bounds.height * scale)))
 
@@ -34,12 +40,10 @@ public struct LiquidGlassLensContentSource {
 
         ctx.scaleBy(x: scale, y: scale)
         view.layoutSubtreeIfNeeded()
-        if let layer = view.layer {
-            layer.render(in: ctx)
-        } else if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-            view.cacheDisplay(in: view.bounds, to: rep)
+        if let rep = view.bitmapImageRepForCachingDisplay(in: bounds) {
+            view.cacheDisplay(in: bounds, to: rep)
             if let cg = rep.cgImage {
-                ctx.draw(cg, in: view.bounds)
+                ctx.draw(cg, in: bounds)
             }
         }
 
@@ -58,17 +62,20 @@ public struct LiquidGlassLensContentSource {
             withBytes: data,
             bytesPerRow: widthPx * 4
         )
-        return LiquidGlassLensContentSource(texture: texture, frameInBar: bounds)
+        return LiquidGlassLensContentSource(texture: texture, contentFrameInLens: frameInLens)
     }
 }
 
 /// Runtime-compiled Metal lens renderer modeled after Telegram macOS's `LiquidGlassLensView`.
-/// Uses `MTLDevice.makeLibrary(source:options:)` so it compiles without Xcode's `metal` CLI.
+/// - At rest (`interactionProgress == 0`): renders only the clean tinted selection pill.
+/// - Active (`interactionProgress > 0`): refracts the captured `contentSource` icons with
+///   capsule SDF dome distortion, RGB chromatic dispersion, and a Fresnel rim highlight.
 @MainActor
 public final class LiquidGlassLensView: MTKView, MTKViewDelegate {
     private struct LensUniforms {
         var viewSize: SIMD2<Float>
-        var lensRect: SIMD4<Float>       // x, y, width, height in points
+        var lensRect: SIMD4<Float>       // x, y, width, height in top-left points
+        var contentRect: SIMD4<Float>    // iconsRow rect in top-left points
         var interactionProgress: Float   // 0 = resting pill, 1 = active refractive lens
         var cornerRadius: Float
         var chromaticStrength: Float
@@ -82,9 +89,10 @@ public final class LiquidGlassLensView: MTKView, MTKViewDelegate {
     private var uniforms = LensUniforms(
         viewSize: .zero,
         lensRect: .zero,
+        contentRect: .zero,
         interactionProgress: 0,
-        cornerRadius: 20,
-        chromaticStrength: 0.018,
+        cornerRadius: 19,
+        chromaticStrength: 0.014,
         restingTint: SIMD4<Float>(1, 1, 1, 0.14)
     )
 
@@ -134,7 +142,7 @@ public final class LiquidGlassLensView: MTKView, MTKViewDelegate {
     }
 
     public func update(
-        lensFrame: CGRect,
+        lensFrameTopLeft: CGRect,
         interactionProgress: CGFloat,
         restingTintColor: NSColor,
         contentSource: LiquidGlassLensContentSource?
@@ -143,13 +151,20 @@ public final class LiquidGlassLensView: MTKView, MTKViewDelegate {
         let tint = restingTintColor.usingColorSpace(.sRGB) ?? restingTintColor
         uniforms.viewSize = SIMD2<Float>(Float(bounds.width), Float(bounds.height))
         uniforms.lensRect = SIMD4<Float>(
-            Float(lensFrame.origin.x),
-            Float(lensFrame.origin.y),
-            Float(lensFrame.width),
-            Float(lensFrame.height)
+            Float(lensFrameTopLeft.origin.x),
+            Float(lensFrameTopLeft.origin.y),
+            Float(lensFrameTopLeft.width),
+            Float(lensFrameTopLeft.height)
+        )
+        let cf = contentSource?.contentFrameInLens ?? CGRect(origin: .zero, size: bounds.size)
+        uniforms.contentRect = SIMD4<Float>(
+            Float(cf.origin.x),
+            Float(cf.origin.y),
+            Float(cf.width),
+            Float(cf.height)
         )
         uniforms.interactionProgress = Float(max(0, min(1, interactionProgress)))
-        uniforms.cornerRadius = Float(min(lensFrame.width, lensFrame.height) * 0.5)
+        uniforms.cornerRadius = Float(min(lensFrameTopLeft.width, lensFrameTopLeft.height) * 0.5)
         uniforms.restingTint = SIMD4<Float>(
             Float(tint.redComponent),
             Float(tint.greenComponent),
@@ -188,6 +203,7 @@ public final class LiquidGlassLensView: MTKView, MTKViewDelegate {
     struct LensUniforms {
         float2 viewSize;
         float4 lensRect;
+        float4 contentRect;
         float interactionProgress;
         float cornerRadius;
         float chromaticStrength;
@@ -224,6 +240,14 @@ public final class LiquidGlassLensView: MTKView, MTKViewDelegate {
         return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
     }
 
+    float4 sampleContent(texture2d<float> tex, sampler s, float2 pixelPos, float4 contentRect) {
+        float2 uv = (pixelPos - contentRect.xy) / max(contentRect.zw, float2(1.0));
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+            return float4(0.0);
+        }
+        return tex.sample(s, uv);
+    }
+
     fragment float4 lensFragment(
         VertexOut in [[stage_in]],
         constant LensUniforms &u [[buffer(0)]],
@@ -237,40 +261,40 @@ public final class LiquidGlassLensView: MTKView, MTKViewDelegate {
         float2 rel = pixelPos - lensCenter;
 
         float sdf = sdRoundedBox(rel, halfSize, u.cornerRadius);
-        float aa = 1.0 - smoothstep(-1.0, 1.0, sdf);
+        float aa = 1.0 - smoothstep(-0.75, 0.75, sdf);
         if (aa <= 0.001) {
             return float4(0.0);
         }
 
-        // Normalized radial dome normal for optical refraction near the lens rim
+        float active = u.interactionProgress;
+
+        // At rest (active ~ 0): only draw the clean resting selection capsule behind icons
+        if (active <= 0.01) {
+            return float4(u.restingTint.rgb, u.restingTint.a * aa);
+        }
+
+        // Optical dome refraction + radial magnification toward lens center
         float rimT = clamp(1.0 - (-sdf / max(min(halfSize.x, halfSize.y), 1.0)), 0.0, 1.0);
-        float dome = pow(rimT, 2.2);
+        float dome = pow(rimT, 2.4);
         float2 dir = length(rel) > 0.001 ? normalize(rel) : float2(0.0);
 
-        float active = u.interactionProgress;
-        float2 refractOffset = -dir * dome * (0.045 * active);
-        float2 caOffset = dir * dome * (u.chromaticStrength * active);
+        float2 magPos = lensCenter + rel * (1.0 - 0.16 * active);
+        float2 refractPx = -dir * dome * (8.0 * active);
+        float2 caPx = dir * dome * (u.chromaticStrength * u.lensRect.w * active);
 
-        // Magnification inward toward lens center when active
-        float2 uvCenter = lensCenter / u.viewSize;
-        float2 baseUV = mix(in.uv, uvCenter + (in.uv - uvCenter) * (1.0 - 0.14 * active), active);
-
-        float r = contentTex.sample(s, baseUV + refractOffset + caOffset).r;
-        float g = contentTex.sample(s, baseUV + refractOffset).g;
-        float b = contentTex.sample(s, baseUV + refractOffset - caOffset).b;
-        float a = contentTex.sample(s, baseUV + refractOffset).a;
-        float4 refractedIcon = float4(r, g, b, a);
+        float4 rSample = sampleContent(contentTex, s, magPos + refractPx + caPx, u.contentRect);
+        float4 gSample = sampleContent(contentTex, s, magPos + refractPx, u.contentRect);
+        float4 bSample = sampleContent(contentTex, s, magPos + refractPx - caPx, u.contentRect);
+        float4 refractedIcon = float4(rSample.r, gSample.g, bSample.b, gSample.a);
 
         // Specular Fresnel rim highlight
-        float rimGlow = smoothstep(0.68, 0.98, rimT) * active;
-        float4 rimColor = float4(1.0, 1.0, 1.0, rimGlow * 0.28);
+        float rimGlow = smoothstep(0.65, 0.98, rimT) * active;
+        float3 rimRGB = float3(1.0) * (rimGlow * 0.32);
 
-        // Blend resting tinted capsule (idle) -> clear refractive lens (active)
-        float4 resting = u.restingTint * (1.0 - active * 0.75);
-        float4 combined = mix(resting, refractedIcon, refractedIcon.a);
-        combined.rgb += rimColor.rgb * rimColor.a;
-        combined.a = max(combined.a, max(resting.a, rimColor.a)) * aa;
-        return combined;
+        float4 resting = u.restingTint * (1.0 - active * 0.85);
+        float3 outRGB = mix(resting.rgb, refractedIcon.rgb, refractedIcon.a) + rimRGB;
+        float outA = max(resting.a, max(refractedIcon.a, rimGlow * 0.35)) * aa;
+        return float4(outRGB, outA);
     }
     """
 }

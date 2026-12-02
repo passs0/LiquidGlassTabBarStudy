@@ -66,6 +66,11 @@ struct DemoContentView: View {
 
 @main
 struct LiquidGlassDemoApp: App {
+    init() {
+        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+
     var body: some Scene {
         WindowGroup("Liquid Glass Tab Bar Study") {
             DemoContentView()
