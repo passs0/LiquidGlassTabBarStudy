@@ -243,16 +243,6 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         return tex.sample(s, uv);
     }
 
-    float sampleBarRim(float2 pixelPos, float4 barRect, float barCorner) {
-        float2 barCenter = barRect.xy + barRect.zw * 0.5;
-        float2 barHalf = barRect.zw * 0.5;
-        float d = sdRoundedBox(pixelPos - barCenter, barHalf, barCorner);
-        // Soft caustic bloom along the outer bar's top/bottom edges inside the lens
-        float core = exp(-abs(d) * 0.65) * 0.55;
-        float halo = exp(-abs(d) * 0.25) * 0.25;
-        return core + halo;
-    }
-
     fragment float4 surfaceFragment(
         VertexOut in [[stage_in]],
         constant SurfaceUniforms &u [[buffer(0)]],
@@ -299,14 +289,6 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         );
         float3 iconRGB = mix(gIcon.rgb, dispersed, 0.70);
 
-        // Refract + RGB-split the outer bar's top/bottom edges inward (caustic glow inside lens)
-        float2 caBarPx = dir * (pow(rimT, 2.6) * 2.8 * active);
-        float2 barRefractPx = dir * (rimBend * 12.0);
-        float rBar = sampleBarRim(pixelPos + barRefractPx + caBarPx, u.barRect, u.barCornerRadius);
-        float gBar = sampleBarRim(pixelPos + barRefractPx, u.barRect, u.barCornerRadius);
-        float bBar = sampleBarRim(pixelPos + barRefractPx - caBarPx, u.barRect, u.barCornerRadius);
-        float3 barRimRGB = float3(rBar, gBar, bBar) * (0.45 + 0.85 * rimT);
-
         // 3D Liquid Glass lighting:
         // 1) Broad soft meniscus/bevel glow (6pt inward) with directional top-left + bottom-right key/bounce light
         float innerDist = max(0.0, -sdf);
@@ -314,25 +296,24 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         float keyLight = max(0.0, dot(dir, normalize(float2(-0.35, -0.94))));
         float bounceLight = max(0.0, dot(dir, normalize(float2(0.35, 0.94))));
         float directional = 0.25 + 0.95 * pow(keyLight, 1.6) + 0.70 * pow(bounceLight, 1.8);
-        float meniscusGlow = bevelBand * directional * 0.52 * active;
+        float meniscusGlow = bevelBand * directional * 0.36 * active;
 
-        // 2) Crisp specular Fresnel rim + iridescent chromatic dispersion along the outer edge
-        float edgeGlow = exp(-abs(sdf) * 1.25) * (0.38 + 0.62 * abs(dir.y)) * active;
-        float sharpBorder = exp(-abs(sdf + 0.45) * 2.6) * (0.45 + 0.45 * directional) * active;
+        // 2) Crisp specular Fresnel rim + subtle chromatic dispersion along the lens edge
+        float edgeGlow = exp(-abs(sdf) * 1.25) * (0.28 + 0.48 * abs(dir.y)) * active;
+        float sharpBorder = exp(-abs(sdf + 0.45) * 2.8) * (0.24 + 0.28 * directional) * active;
 
-        // Subtle chromatic dispersion on the glass bevel (warm/cyan shift across the lens arc)
         float dispersionPhase = dir.x * 0.65 + dir.y * 0.35;
         float3 prismTint = float3(
-            1.0 + 0.28 * dispersionPhase,
-            1.0 - 0.06 * abs(dispersionPhase),
-            1.0 - 0.28 * dispersionPhase
+            1.0 + 0.20 * dispersionPhase,
+            1.0 - 0.04 * abs(dispersionPhase),
+            1.0 - 0.20 * dispersionPhase
         );
 
-        float3 glassLightRGB = prismTint * (meniscusGlow + edgeGlow * 0.85) + float3(sharpBorder);
-        float glassAlpha = max(meniscusGlow + edgeGlow * 0.8, sharpBorder * 0.85);
+        float3 glassLightRGB = prismTint * (meniscusGlow + edgeGlow * 0.75) + float3(sharpBorder);
+        float glassAlpha = max(meniscusGlow + edgeGlow * 0.7, sharpBorder * 0.75);
 
-        float3 outRGB = iconRGB + barRimRGB * 0.90 + glassLightRGB;
-        float outA = max(iconA, max(max(rBar, bBar) * 0.80, glassAlpha)) * inside;
+        float3 outRGB = iconRGB + glassLightRGB;
+        float outA = max(iconA, glassAlpha) * inside;
         return float4(clamp(outRGB, 0.0, 1.0), clamp(outA, 0.0, 1.0));
     }
     """
