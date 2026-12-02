@@ -156,15 +156,15 @@ public final class LiquidGlassTabBarView: NSView {
         }
 
         NSLayoutConstraint.activate([
-            glassHostView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            glassHostView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            glassHostView.topAnchor.constraint(equalTo: topAnchor),
-            glassHostView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassHostView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: -10),
+            glassHostView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: 10),
+            glassHostView.topAnchor.constraint(equalTo: topAnchor, constant: -10),
+            glassHostView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 10),
 
-            outerGlassView.leadingAnchor.constraint(equalTo: hostContent.leadingAnchor),
-            outerGlassView.trailingAnchor.constraint(equalTo: hostContent.trailingAnchor),
-            outerGlassView.topAnchor.constraint(equalTo: hostContent.topAnchor),
-            outerGlassView.bottomAnchor.constraint(equalTo: hostContent.bottomAnchor),
+            outerGlassView.leadingAnchor.constraint(equalTo: hostContent.leadingAnchor, constant: 10),
+            outerGlassView.trailingAnchor.constraint(equalTo: hostContent.trailingAnchor, constant: -10),
+            outerGlassView.topAnchor.constraint(equalTo: hostContent.topAnchor, constant: 10),
+            outerGlassView.bottomAnchor.constraint(equalTo: hostContent.bottomAnchor, constant: -10),
 
             unlensedRow.leadingAnchor.constraint(equalTo: outerContent.leadingAnchor, constant: 6),
             unlensedRow.trailingAnchor.constraint(equalTo: outerContent.trailingAnchor, constant: -6),
@@ -259,8 +259,8 @@ public final class LiquidGlassTabBarView: NSView {
         )
         let flexedCorner = min(flexedLensRect.width, flexedLensRect.height) * 0.5
 
-        if #available(macOS 26.0, *), let clearGlass = backdropView as? NSGlassEffectView {
-            clearGlass.frame = flexedLensRect
+        if #available(macOS 26.0, *), let clearGlass = backdropView as? NSGlassEffectView, let hostContent = clearGlass.superview {
+            clearGlass.frame = convert(flexedLensRect, to: hostContent)
             clearGlass.cornerRadius = flexedCorner
             clearGlass.alphaValue = interactionProgress
         }

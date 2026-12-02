@@ -284,12 +284,18 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         float2 refractPx = -dir * (rimBend * 7.5);
         float2 caPx = dir * (pow(rimT, 3.2) * 1.8 * active);
 
-        // Refract + RGB-split the blue lensed icons while preserving solid blue core
+        // Refract + RGB-split the blue lensed icons without dark premultiplied-alpha bleeding
         float4 rIcon = sampleContent(contentTex, s, pixelPos + refractPx + caPx, u.contentRect);
         float4 gIcon = sampleContent(contentTex, s, pixelPos + refractPx, u.contentRect);
         float4 bIcon = sampleContent(contentTex, s, pixelPos + refractPx - caPx, u.contentRect);
-        float iconA = max(gIcon.a, max(rIcon.a, bIcon.a) * 0.75);
-        float3 iconRGB = mix(gIcon.rgb, float3(rIcon.r, gIcon.g, bIcon.b), 0.65);
+        float iconA = max(gIcon.a, max(rIcon.a, bIcon.a) * 0.65);
+        float3 baseBlue = gIcon.a > 0.05 ? (gIcon.rgb / gIcon.a) : float3(0.04, 0.52, 1.0);
+        float3 dispersed = float3(
+            rIcon.a * max(baseBlue.r, 0.85),
+            gIcon.a * max(baseBlue.g, 0.52),
+            bIcon.a * 1.0
+        );
+        float3 iconRGB = mix(gIcon.rgb, dispersed, 0.55);
 
         // Refract + RGB-split the outer bar's top/bottom edges inside the lens
         float rBar = sampleBarRim(pixelPos + refractPx + caPx, u.barRect, u.barCornerRadius);
