@@ -30,6 +30,8 @@ public final class LiquidGlassTabBarView: NSView {
     private let lensedRow = NSStackView()
     private let unlensedMaskLayer = CAShapeLayer()
     private let outerBarMaskLayer = CAShapeLayer()
+    private let outerRimGradientLayer = CAGradientLayer()
+    private let outerRimMaskLayer = CAShapeLayer()
     private var surfaceView: LiquidGlassLensSurfaceView?
     private var cachedLensedTexture: LiquidGlassLensTexture?
 
@@ -83,6 +85,11 @@ public final class LiquidGlassTabBarView: NSView {
 
     private func setupSubviews() {
         glassHostView.translatesAutoresizingMaskIntoConstraints = false
+        glassHostView.wantsLayer = true
+        glassHostView.layer?.shadowColor = NSColor.black.cgColor
+        glassHostView.layer?.shadowOpacity = 0.14
+        glassHostView.layer?.shadowRadius = 10
+        glassHostView.layer?.shadowOffset = CGSize(width: 0, height: -3)
         addSubview(glassHostView)
 
         let hostContent = NSView()
@@ -108,6 +115,17 @@ public final class LiquidGlassTabBarView: NSView {
 
         outerGlassView.translatesAutoresizingMaskIntoConstraints = false
         outerMaskContainer.addSubview(outerGlassView)
+
+        outerRimGradientLayer.startPoint = CGPoint(x: 0.15, y: 0.0)
+        outerRimGradientLayer.endPoint = CGPoint(x: 0.85, y: 1.0)
+        outerRimGradientLayer.locations = [0.0, 0.45, 1.0]
+        outerRimMaskLayer.fillColor = nil
+        outerRimMaskLayer.strokeColor = NSColor.white.cgColor
+        outerRimMaskLayer.lineWidth = 1.5
+        outerRimGradientLayer.mask = outerRimMaskLayer
+        outerRimGradientLayer.zPosition = 20
+        outerMaskContainer.layer?.addSublayer(outerRimGradientLayer)
+        updateOuterRimAppearance()
 
         let outerContent = NSView()
         outerContent.wantsLayer = true
@@ -203,11 +221,29 @@ public final class LiquidGlassTabBarView: NSView {
         return NSImage(systemSymbolName: item.symbolName, accessibilityDescription: item.title)
     }
 
+    private func updateOuterRimAppearance() {
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if isDark {
+            outerRimGradientLayer.colors = [
+                NSColor.white.withAlphaComponent(0.42).cgColor,
+                NSColor.white.withAlphaComponent(0.06).cgColor,
+                NSColor.white.withAlphaComponent(0.28).cgColor
+            ]
+        } else {
+            outerRimGradientLayer.colors = [
+                NSColor.white.withAlphaComponent(0.95).cgColor,
+                NSColor.white.withAlphaComponent(0.35).cgColor,
+                NSColor.white.withAlphaComponent(0.85).cgColor
+            ]
+        }
+    }
+
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         effectiveAppearance.performAsCurrentDrawingAppearance {
             restingBackdrop.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.11).cgColor
         }
+        updateOuterRimAppearance()
         lastRestSelectedIndex = nil
         lastRestIsIdle = nil
         cachedLensedTexture = nil
@@ -325,8 +361,12 @@ public final class LiquidGlassTabBarView: NSView {
             outerBarMaskLayer.path = pinchPath
             outerBarMaskLayer.fillRule = .nonZero
             outerMaskContainer.layer?.mask = outerBarMaskLayer
+            outerRimGradientLayer.frame = outerBounds
+            outerRimMaskLayer.frame = outerBounds
+            outerRimMaskLayer.path = pinchPath
         } else {
             outerMaskContainer.layer?.mask = nil
+            outerRimMaskLayer.path = nil
         }
 
         if interactionProgress > 0.01 && unlensedRow.bounds.width > 0 && unlensedRow.bounds.height > 0 {
