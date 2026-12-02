@@ -36,6 +36,8 @@ public final class LiquidGlassTabBarView: NSView {
     private var interactionProgress: CGFloat = 0
     private var targetInteractionProgress: CGFloat = 0
     private var animationTimer: Timer?
+    private var lastRestSelectedIndex: Int?
+    private var lastRestIsIdle: Bool?
     private var isDragging = false
     private var lastFrameTime: CFTimeInterval = 0
     private var lensMotion = LiquidLensMotion()
@@ -62,6 +64,7 @@ public final class LiquidGlassTabBarView: NSView {
 
             let clear = NSGlassEffectView()
             clear.style = .clear
+            clear.tintColor = NSColor.black.withAlphaComponent(0.22)
             clear.alphaValue = 0
             self.backdropView = clear
         } else {
@@ -138,7 +141,7 @@ public final class LiquidGlassTabBarView: NSView {
         // 2. Active lens (`NSGlassEffectView.clear`) with `lensedRow` inside its `contentView`
         if #available(macOS 26.0, *), let clearGlass = backdropView as? NSGlassEffectView {
             clearGlass.wantsLayer = true
-            configureIconStack(lensedRow, tintColor: .systemBlue, useAutoLayout: false)
+            configureIconStack(lensedRow, tintColor: .systemBlue, filled: true, useAutoLayout: false)
             hostContent.addSubview(clearGlass)
         }
 
@@ -173,7 +176,12 @@ public final class LiquidGlassTabBarView: NSView {
         ])
     }
 
-    private func configureIconStack(_ stack: NSStackView, tintColor: NSColor, useAutoLayout: Bool = true) {
+    private func configureIconStack(
+        _ stack: NSStackView,
+        tintColor: NSColor,
+        filled: Bool = false,
+        useAutoLayout: Bool = true
+    ) {
         stack.orientation = .horizontal
         stack.distribution = .fillEqually
         stack.spacing = 0
@@ -182,12 +190,19 @@ public final class LiquidGlassTabBarView: NSView {
 
         for item in items {
             let imageView = NSImageView()
-            imageView.image = NSImage(systemSymbolName: item.symbolName, accessibilityDescription: item.title)
+            imageView.image = symbolImage(for: item, filled: filled)
             imageView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 17, weight: .medium)
             imageView.contentTintColor = tintColor
             imageView.imageAlignment = .alignCenter
             stack.addArrangedSubview(imageView)
         }
+    }
+
+    private func symbolImage(for item: LiquidGlassTabItem, filled: Bool) -> NSImage? {
+        if filled, let filledImg = NSImage(systemSymbolName: "\(item.symbolName).fill", accessibilityDescription: item.title) {
+            return filledImg
+        }
+        return NSImage(systemSymbolName: item.symbolName, accessibilityDescription: item.title)
     }
 
     public override func layout() {
@@ -260,18 +275,28 @@ public final class LiquidGlassTabBarView: NSView {
         let flexedCorner = min(flexedLensRect.width, flexedLensRect.height) * 0.5
 
         if #available(macOS 26.0, *), let clearGlass = backdropView as? NSGlassEffectView, let hostContent = clearGlass.superview {
+            clearGlass.isHidden = interactionProgress <= 0.01
             clearGlass.frame = convert(flexedLensRect, to: hostContent)
             clearGlass.cornerRadius = flexedCorner
             clearGlass.alphaValue = interactionProgress
         }
 
-        // 3. Inverse-mask unlensedRow outside flexedLensRect during drag; at rest keep unlensedRow unmasked & tint selected icon blue
-        for (i, subview) in unlensedRow.arrangedSubviews.enumerated() {
-            if let iv = subview as? NSImageView {
-                iv.contentTintColor = (interactionProgress <= 0.01 && i == selectedIndex)
-                    ? .systemBlue
-                    : NSColor.labelColor.withAlphaComponent(0.85)
+        // 3. Inverse-mask unlensedRow outside flexedLensRect during drag; at rest keep unlensedRow unmasked & tint selected icon blue (filled)
+        let isIdle = interactionProgress <= 0.01
+        if lastRestIsIdle != isIdle || lastRestSelectedIndex != selectedIndex {
+            lastRestIsIdle = isIdle
+            lastRestSelectedIndex = selectedIndex
+            for (i, subview) in unlensedRow.arrangedSubviews.enumerated() {
+                if let iv = subview as? NSImageView, i < items.count {
+                    let isSelectedAtRest = isIdle && i == selectedIndex
+                    iv.image = symbolImage(for: items[i], filled: isSelectedAtRest)
+                    iv.contentTintColor = isSelectedAtRest
+                        ? .systemBlue
+                        : NSColor.labelColor.withAlphaComponent(0.9)
+                    iv.needsDisplay = true
+                }
             }
+            unlensedRow.layoutSubtreeIfNeeded()
         }
 
         if interactionProgress > 0.01 && unlensedRow.bounds.width > 0 && unlensedRow.bounds.height > 0 {

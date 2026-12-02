@@ -303,12 +303,11 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         float bBar = sampleBarRim(pixelPos + refractPx - caPx, u.barRect, u.barCornerRadius);
         float3 barRimRGB = float3(rBar, gBar, bBar);
 
-        // Specular Fresnel glass border + subtle dark rim edge
-        float edgeGlow = exp(-abs(sdf) * 2.0) * (0.20 + 0.35 * abs(dir.y)) * active;
-        float darkRim = exp(-abs(sdf + 0.5) * 3.0) * 0.25 * active;
+        // Crisp specular Fresnel glass border without darkening/muddying the interior
+        float edgeGlow = exp(-abs(sdf) * 2.4) * (0.22 + 0.38 * abs(dir.y)) * active;
 
-        float3 outRGB = iconRGB + barRimRGB + float3(edgeGlow) - float3(darkRim * (1.0 - iconA));
-        float outA = max(iconA, max(max(rBar, bBar), max(edgeGlow, darkRim))) * inside;
+        float3 outRGB = iconRGB + barRimRGB + float3(edgeGlow);
+        float outA = max(iconA, max(max(rBar, bBar), edgeGlow)) * inside;
         return float4(clamp(outRGB, 0.0, 1.0), clamp(outA, 0.0, 1.0));
     }
     """
