@@ -288,7 +288,7 @@ public final class LiquidGlassTabBarView: NSView {
             clearGlass.isHidden = interactionProgress <= 0.01
             clearGlass.frame = convert(flexedLensRect, to: hostContent)
             clearGlass.cornerRadius = flexedCorner
-            clearGlass.alphaValue = interactionProgress
+            clearGlass.alphaValue = 0.45 * interactionProgress
         }
 
         // 3. Inverse-mask unlensedRow outside flexedLensRect during drag; at rest keep unlensedRow unmasked & tint selected icon blue (filled)
@@ -310,7 +310,7 @@ public final class LiquidGlassTabBarView: NSView {
         }
 
         let outerBounds = bounds
-        let activePinch = interactionProgress > 0.01 ? 6.0 * interactionProgress : 0.0
+        let activePinch = interactionProgress > 0.01 ? 9.0 * interactionProgress : 0.0
         let lensCenterInOuter = currentLensCenterX
         if outerBounds.width > 0 && outerBounds.height > 0 {
             let pinchPath = pinchedOuterBarPath(
