@@ -63,10 +63,7 @@ public final class LiquidGlassTabBarView: NSView {
             outer.cornerRadius = 25
             self.outerGlassView = outer
 
-            let clear = NSGlassEffectView()
-            clear.style = .clear
-            clear.alphaValue = 0
-            self.backdropView = clear
+            self.backdropView = nil
         } else {
             self.glassHostView = NSView()
 
@@ -139,9 +136,9 @@ public final class LiquidGlassTabBarView: NSView {
         }
 
         // 2. Active lens (`NSGlassEffectView.clear`) with `lensedRow` inside its `contentView`
+        configureIconStack(lensedRow, tintColor: .systemBlue, filled: true, useAutoLayout: false)
         if #available(macOS 26.0, *), let clearGlass = backdropView as? NSGlassEffectView {
             clearGlass.wantsLayer = true
-            configureIconStack(lensedRow, tintColor: .systemBlue, filled: true, useAutoLayout: false)
             hostContent.addSubview(clearGlass)
         }
 
@@ -308,14 +305,13 @@ public final class LiquidGlassTabBarView: NSView {
             unlensedMaskLayer.fillRule = .evenOdd
             unlensedRow.layer?.mask = unlensedMaskLayer
 
-            // Punch out flexedLensRect from outerGlassView so the flat unpinched bar edge doesn't show through the lens
-            let holeInOuter = convert(flexedLensRect, to: outerGlassView)
-            let outerPath = CGMutablePath()
-            outerPath.addRect(outerGlassView.bounds)
-            outerPath.addRoundedRect(in: holeInOuter, cornerWidth: flexedCorner, cornerHeight: flexedCorner)
-            outerBarMaskLayer.path = outerPath
-            outerBarMaskLayer.fillRule = .evenOdd
-            outerGlassView.layer?.mask = outerBarMaskLayer
+            // Pinch the outer bar's top and bottom edges inward under the lens (4.5pt dip)
+            outerGlassView.layer?.mask = pinchedOuterBarMask(
+                bounds: outerGlassView.bounds,
+                lensCenterX: convert(CGPoint(x: currentLensCenterX, y: 0), to: outerGlassView).x,
+                lensHalfWidth: flexedLensRect.width * 0.52,
+                pinchAmount: 4.5 * interactionProgress
+            )
         } else {
             unlensedRow.layer?.mask = nil
             outerGlassView.layer?.mask = nil
@@ -347,6 +343,45 @@ public final class LiquidGlassTabBarView: NSView {
                 lensedTexture: cachedLensedTexture
             )
         }
+    }
+
+    private func pinchedOuterBarMask(
+        bounds: CGRect,
+        lensCenterX: CGFloat,
+        lensHalfWidth: CGFloat,
+        pinchAmount: CGFloat
+    ) -> CAShapeLayer {
+        let r = bounds.height * 0.5
+        let path = CGMutablePath()
+        let steps = 48
+        let minX = r
+        let maxX = max(r, bounds.width - r)
+
+        // Top edge (left to right) with smooth cosine pinch under the lens
+        path.move(to: CGPoint(x: 0, y: r))
+        path.addArc(center: CGPoint(x: r, y: r), radius: r, startAngle: .pi, endAngle: .pi * 0.5, clockwise: true)
+        for i in 0...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            let x = minX + (maxX - minX) * t
+            let d = abs(x - lensCenterX) / max(lensHalfWidth, 1)
+            let dip = d < 1 ? (0.5 * (1 + cos(d * .pi)) * pinchAmount) : 0
+            path.addLine(to: CGPoint(x: x, y: bounds.height - dip))
+        }
+        path.addArc(center: CGPoint(x: bounds.width - r, y: r), radius: r, startAngle: .pi * 0.5, endAngle: -.pi * 0.5, clockwise: true)
+        // Bottom edge (right to left) with matching inward pinch
+        for i in (0...steps).reversed() {
+            let t = CGFloat(i) / CGFloat(steps)
+            let x = minX + (maxX - minX) * t
+            let d = abs(x - lensCenterX) / max(lensHalfWidth, 1)
+            let dip = d < 1 ? (0.5 * (1 + cos(d * .pi)) * pinchAmount) : 0
+            path.addLine(to: CGPoint(x: x, y: dip))
+        }
+        path.addArc(center: CGPoint(x: r, y: r), radius: r, startAngle: -.pi * 0.5, endAngle: -.pi, clockwise: true)
+        path.closeSubpath()
+
+        outerBarMaskLayer.path = path
+        outerBarMaskLayer.fillRule = .nonZero
+        return outerBarMaskLayer
     }
 
     // MARK: - Debug / Preview Helper
