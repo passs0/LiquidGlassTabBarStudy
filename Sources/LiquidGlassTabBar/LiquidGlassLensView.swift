@@ -247,9 +247,9 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         float2 barCenter = barRect.xy + barRect.zw * 0.5;
         float2 barHalf = barRect.zw * 0.5;
         float d = sdRoundedBox(pixelPos - barCenter, barHalf, barCorner);
-        // Bright caustic bloom along the outer bar's top/bottom edges inside the lens
-        float core = exp(-abs(d) * 0.95) * 0.95;
-        float halo = exp(-abs(d) * 0.35) * 0.30;
+        // Soft caustic bloom along the outer bar's top/bottom edges inside the lens
+        float core = exp(-abs(d) * 0.65) * 0.55;
+        float halo = exp(-abs(d) * 0.25) * 0.25;
         return core + halo;
     }
 

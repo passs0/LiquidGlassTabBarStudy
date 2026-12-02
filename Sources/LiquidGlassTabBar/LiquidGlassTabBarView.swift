@@ -30,7 +30,6 @@ public final class LiquidGlassTabBarView: NSView {
     private let lensedRow = NSStackView()
     private let unlensedMaskLayer = CAShapeLayer()
     private let outerBarMaskLayer = CAShapeLayer()
-    private let outerBarBorderLayer = CAShapeLayer()
     private var surfaceView: LiquidGlassLensSurfaceView?
     private var cachedLensedTexture: LiquidGlassLensTexture?
 
@@ -64,7 +63,13 @@ public final class LiquidGlassTabBarView: NSView {
         visual.appearance = NSAppearance(named: .darkAqua)
         visual.wantsLayer = true
         self.outerGlassView = visual
-        self.backdropView = nil
+        if #available(macOS 26.0, *) {
+            let clear = NSGlassEffectView()
+            clear.style = .clear
+            self.backdropView = clear
+        } else {
+            self.backdropView = nil
+        }
 
         super.init(frame: .zero)
         wantsLayer = true
@@ -99,15 +104,8 @@ public final class LiquidGlassTabBarView: NSView {
 
         // 1. Outer bar (`NSVisualEffectView` with `maskImage` pinch) wrapped in `outerMaskContainer`
         outerMaskContainer.wantsLayer = true
-        outerMaskContainer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
         outerMaskContainer.translatesAutoresizingMaskIntoConstraints = false
         hostContent.addSubview(outerMaskContainer)
-
-        outerBarBorderLayer.fillColor = nil
-        outerBarBorderLayer.strokeColor = NSColor.white.withAlphaComponent(0.18).cgColor
-        outerBarBorderLayer.lineWidth = 0.75
-        outerBarBorderLayer.zPosition = 10
-        outerMaskContainer.layer?.addSublayer(outerBarBorderLayer)
 
         outerGlassView.translatesAutoresizingMaskIntoConstraints = false
         outerMaskContainer.addSubview(outerGlassView)
@@ -316,11 +314,8 @@ public final class LiquidGlassTabBarView: NSView {
             outerBarMaskLayer.path = pinchPath
             outerBarMaskLayer.fillRule = .nonZero
             outerMaskContainer.layer?.mask = outerBarMaskLayer
-            outerBarBorderLayer.frame = outerBounds
-            outerBarBorderLayer.path = pinchPath
         } else {
             outerMaskContainer.layer?.mask = nil
-            outerBarBorderLayer.path = nil
         }
 
         if interactionProgress > 0.01 && unlensedRow.bounds.width > 0 && unlensedRow.bounds.height > 0 {
