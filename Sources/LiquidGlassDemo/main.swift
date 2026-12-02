@@ -44,14 +44,14 @@ struct DemoContentView: View {
                     ForEach(0..<10, id: \.self) { index in
                         HStack(spacing: 12) {
                             Circle()
-                                .fill(Color.white.opacity(0.10))
+                                .fill(Color.primary.opacity(0.08))
                                 .frame(width: 42, height: 42)
                             VStack(alignment: .leading, spacing: 6) {
                                 RoundedRectangle(cornerRadius: 4)
-                                    .fill(Color.white.opacity(0.16))
+                                    .fill(Color.primary.opacity(0.14))
                                     .frame(width: 130, height: 12)
                                 RoundedRectangle(cornerRadius: 4)
-                                    .fill(Color.white.opacity(0.08))
+                                    .fill(Color.primary.opacity(0.07))
                                     .frame(width: 210, height: 10)
                             }
                             Spacer()
@@ -60,7 +60,7 @@ struct DemoContentView: View {
                         .padding(.vertical, 12)
                         .background(
                             RoundedRectangle(cornerRadius: 14)
-                                .fill(Color.white.opacity(0.05))
+                                .fill(Color.primary.opacity(0.04))
                         )
                     }
                 }
@@ -75,7 +75,6 @@ struct DemoContentView: View {
         }
         .frame(minWidth: 380, minHeight: 580)
         .background(Color(nsColor: .windowBackgroundColor))
-        .preferredColorScheme(.dark)
     }
 }
 
@@ -83,7 +82,11 @@ struct DemoContentView: View {
 struct LiquidGlassDemoApp: App {
     init() {
         NSApplication.shared.setActivationPolicy(.regular)
-        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        if CommandLine.arguments.contains("--light") {
+            NSApplication.shared.appearance = NSAppearance(named: .aqua)
+        } else if CommandLine.arguments.contains("--dark") {
+            NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        }
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
 

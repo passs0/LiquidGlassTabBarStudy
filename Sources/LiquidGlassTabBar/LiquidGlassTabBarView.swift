@@ -60,7 +60,6 @@ public final class LiquidGlassTabBarView: NSView {
         visual.material = .underWindowBackground
         visual.blendingMode = .behindWindow
         visual.state = .active
-        visual.appearance = NSAppearance(named: .darkAqua)
         visual.wantsLayer = true
         self.outerGlassView = visual
         if #available(macOS 26.0, *) {
@@ -202,6 +201,18 @@ public final class LiquidGlassTabBarView: NSView {
             return filledImg
         }
         return NSImage(systemSymbolName: item.symbolName, accessibilityDescription: item.title)
+    }
+
+    public override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            restingBackdrop.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.11).cgColor
+        }
+        lastRestSelectedIndex = nil
+        lastRestIsIdle = nil
+        cachedLensedTexture = nil
+        refreshLensedTexture()
+        renderLens()
     }
 
     public override func layout() {
