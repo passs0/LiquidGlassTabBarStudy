@@ -22,6 +22,7 @@ public final class LiquidGlassTabBarView: NSView {
     private var onSelect: ((Int, LiquidGlassTabItem) -> Void)?
 
     private let glassHostView: NSView
+    private let outerMaskContainer = NSView()
     private let outerGlassView: NSView
     private let restingBackdrop = NSView()
     private let backdropView: NSView?
@@ -29,6 +30,7 @@ public final class LiquidGlassTabBarView: NSView {
     private let lensedRow = NSStackView()
     private let unlensedMaskLayer = CAShapeLayer()
     private let outerBarMaskLayer = CAShapeLayer()
+    private let outerBarBorderLayer = CAShapeLayer()
     private var surfaceView: LiquidGlassLensSurfaceView?
     private var cachedLensedTexture: LiquidGlassLensTexture?
 
@@ -53,30 +55,16 @@ public final class LiquidGlassTabBarView: NSView {
         self.selectedIndex = max(0, min(initialSelection, items.count - 1))
         self.onSelect = onSelect
 
-        if #available(macOS 26.0, *) {
-            let container = NSGlassEffectContainerView()
-            container.spacing = 8
-            self.glassHostView = container
+        self.glassHostView = NSView()
 
-            let outer = NSGlassEffectView()
-            outer.style = .regular
-            outer.cornerRadius = 25
-            self.outerGlassView = outer
-
-            self.backdropView = nil
-        } else {
-            self.glassHostView = NSView()
-
-            let visual = NSVisualEffectView()
-            visual.material = .hudWindow
-            visual.blendingMode = .behindWindow
-            visual.state = .active
-            visual.wantsLayer = true
-            visual.layer?.cornerRadius = 25
-            visual.layer?.masksToBounds = true
-            self.outerGlassView = visual
-            self.backdropView = nil
-        }
+        let visual = NSVisualEffectView()
+        visual.material = .underWindowBackground
+        visual.blendingMode = .behindWindow
+        visual.state = .active
+        visual.appearance = NSAppearance(named: .darkAqua)
+        visual.wantsLayer = true
+        self.outerGlassView = visual
+        self.backdropView = nil
 
         super.init(frame: .zero)
         wantsLayer = true
@@ -109,9 +97,20 @@ public final class LiquidGlassTabBarView: NSView {
             ])
         }
 
-        // 1. Outer bar (`NSGlassEffectView.regular`) with `restingBackdrop` + `unlensedRow` inside its `contentView`
+        // 1. Outer bar (`NSVisualEffectView` with `maskImage` pinch) wrapped in `outerMaskContainer`
+        outerMaskContainer.wantsLayer = true
+        outerMaskContainer.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
+        outerMaskContainer.translatesAutoresizingMaskIntoConstraints = false
+        hostContent.addSubview(outerMaskContainer)
+
+        outerBarBorderLayer.fillColor = nil
+        outerBarBorderLayer.strokeColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        outerBarBorderLayer.lineWidth = 0.75
+        outerBarBorderLayer.zPosition = 10
+        outerMaskContainer.layer?.addSublayer(outerBarBorderLayer)
+
         outerGlassView.translatesAutoresizingMaskIntoConstraints = false
-        hostContent.addSubview(outerGlassView)
+        outerMaskContainer.addSubview(outerGlassView)
 
         let outerContent = NSView()
         outerContent.wantsLayer = true
@@ -161,10 +160,15 @@ public final class LiquidGlassTabBarView: NSView {
             glassHostView.topAnchor.constraint(equalTo: topAnchor, constant: -10),
             glassHostView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 10),
 
-            outerGlassView.leadingAnchor.constraint(equalTo: hostContent.leadingAnchor, constant: 10),
-            outerGlassView.trailingAnchor.constraint(equalTo: hostContent.trailingAnchor, constant: -10),
-            outerGlassView.topAnchor.constraint(equalTo: hostContent.topAnchor, constant: 10),
-            outerGlassView.bottomAnchor.constraint(equalTo: hostContent.bottomAnchor, constant: -10),
+            outerMaskContainer.leadingAnchor.constraint(equalTo: hostContent.leadingAnchor, constant: 10),
+            outerMaskContainer.trailingAnchor.constraint(equalTo: hostContent.trailingAnchor, constant: -10),
+            outerMaskContainer.topAnchor.constraint(equalTo: hostContent.topAnchor, constant: 10),
+            outerMaskContainer.bottomAnchor.constraint(equalTo: hostContent.bottomAnchor, constant: -10),
+
+            outerGlassView.leadingAnchor.constraint(equalTo: outerMaskContainer.leadingAnchor),
+            outerGlassView.trailingAnchor.constraint(equalTo: outerMaskContainer.trailingAnchor),
+            outerGlassView.topAnchor.constraint(equalTo: outerMaskContainer.topAnchor),
+            outerGlassView.bottomAnchor.constraint(equalTo: outerMaskContainer.bottomAnchor),
 
             unlensedRow.leadingAnchor.constraint(equalTo: outerContent.leadingAnchor, constant: 4),
             unlensedRow.trailingAnchor.constraint(equalTo: outerContent.trailingAnchor, constant: -4),
@@ -296,6 +300,29 @@ public final class LiquidGlassTabBarView: NSView {
             unlensedRow.layoutSubtreeIfNeeded()
         }
 
+        let outerBounds = bounds
+        let activePinch = interactionProgress > 0.01 ? 6.0 * interactionProgress : 0.0
+        let lensCenterInOuter = currentLensCenterX
+        if outerBounds.width > 0 && outerBounds.height > 0 {
+            let pinchPath = pinchedOuterBarPath(
+                bounds: outerBounds,
+                lensCenterX: lensCenterInOuter,
+                lensHalfWidth: flexedLensRect.width * 0.56,
+                pinchAmount: activePinch
+            )
+            if let visual = outerGlassView as? NSVisualEffectView {
+                visual.maskImage = maskImage(from: pinchPath, size: outerBounds.size)
+            }
+            outerBarMaskLayer.path = pinchPath
+            outerBarMaskLayer.fillRule = .nonZero
+            outerMaskContainer.layer?.mask = outerBarMaskLayer
+            outerBarBorderLayer.frame = outerBounds
+            outerBarBorderLayer.path = pinchPath
+        } else {
+            outerMaskContainer.layer?.mask = nil
+            outerBarBorderLayer.path = nil
+        }
+
         if interactionProgress > 0.01 && unlensedRow.bounds.width > 0 && unlensedRow.bounds.height > 0 {
             let holeInUnlensed = convert(flexedLensRect, to: unlensedRow)
             let unlensedPath = CGMutablePath()
@@ -304,17 +331,8 @@ public final class LiquidGlassTabBarView: NSView {
             unlensedMaskLayer.path = unlensedPath
             unlensedMaskLayer.fillRule = .evenOdd
             unlensedRow.layer?.mask = unlensedMaskLayer
-
-            // Pinch the outer bar's top and bottom edges inward under the lens (4.5pt dip)
-            outerGlassView.layer?.mask = pinchedOuterBarMask(
-                bounds: outerGlassView.bounds,
-                lensCenterX: convert(CGPoint(x: currentLensCenterX, y: 0), to: outerGlassView).x,
-                lensHalfWidth: flexedLensRect.width * 0.52,
-                pinchAmount: 4.5 * interactionProgress
-            )
         } else {
             unlensedRow.layer?.mask = nil
-            outerGlassView.layer?.mask = nil
         }
 
         // 4. Metal optical refraction + RGB chromatic dispersion over lensed icons & outer bar edges
@@ -345,12 +363,12 @@ public final class LiquidGlassTabBarView: NSView {
         }
     }
 
-    private func pinchedOuterBarMask(
+    private func pinchedOuterBarPath(
         bounds: CGRect,
         lensCenterX: CGFloat,
         lensHalfWidth: CGFloat,
         pinchAmount: CGFloat
-    ) -> CAShapeLayer {
+    ) -> CGPath {
         let r = bounds.height * 0.5
         let path = CGMutablePath()
         let steps = 48
@@ -378,10 +396,19 @@ public final class LiquidGlassTabBarView: NSView {
         }
         path.addArc(center: CGPoint(x: r, y: r), radius: r, startAngle: -.pi * 0.5, endAngle: -.pi, clockwise: true)
         path.closeSubpath()
+        return path
+    }
 
-        outerBarMaskLayer.path = path
-        outerBarMaskLayer.fillRule = .nonZero
-        return outerBarMaskLayer
+    private func maskImage(from path: CGPath, size: CGSize) -> NSImage {
+        let image = NSImage(size: size, flipped: false) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            ctx.setFillColor(NSColor.white.cgColor)
+            ctx.addPath(path)
+            ctx.fillPath()
+            return true
+        }
+        image.isTemplate = false
+        return image
     }
 
     // MARK: - Debug / Preview Helper
