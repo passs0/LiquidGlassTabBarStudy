@@ -5,18 +5,30 @@ import SwiftUI
 struct TabBarRepresentable: NSViewRepresentable {
     let items: [LiquidGlassTabItem]
     @Binding var selectedIndex: Int
+    var previewDrag: Bool = false
 
     func makeNSView(context: Context) -> LiquidGlassTabBarView {
-        LiquidGlassTabBarView(items: items, initialSelection: selectedIndex) { index, _ in
+        let view = LiquidGlassTabBarView(items: items, initialSelection: selectedIndex) { index, _ in
             selectedIndex = index
         }
+        if previewDrag {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                view.setPreviewState(lensCenterX: 158, interactionProgress: 1.0)
+            }
+        }
+        return view
     }
 
     func updateNSView(_ nsView: LiquidGlassTabBarView, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LiquidGlassTabBarView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 310, height: proposal.height ?? 50)
+    }
 }
 
 struct DemoContentView: View {
     @State private var selectedIndex = 2
+    let previewDrag = CommandLine.arguments.contains("--preview-drag")
 
     private let items = [
         LiquidGlassTabItem(id: "contacts", title: "Contacts", symbolName: "person.circle"),
@@ -55,7 +67,7 @@ struct DemoContentView: View {
                 .padding(.bottom, 96)
             }
 
-            TabBarRepresentable(items: items, selectedIndex: $selectedIndex)
+            TabBarRepresentable(items: items, selectedIndex: $selectedIndex, previewDrag: previewDrag)
                 .frame(width: 310, height: 50)
                 .padding(.bottom, 18)
         }

@@ -13,25 +13,22 @@ public struct LiquidGlassTabItem: Identifiable, Equatable {
     }
 }
 
-/// AppKit floating Liquid Glass tab bar modeled on Telegram macOS's architecture:
-/// - Outer bar: `NSGlassEffectView` (`style = .regular`)
-/// - Active drag/tap lens: `NSGlassEffectView` (`style = .clear`) for backdrop refraction
-///   paired with `LiquidGlassLensView` (Metal SDF refraction + chromatic dispersion over `iconsRow` texture)
+/// AppKit floating Liquid Glass tab bar using `NSGlassEffectContainerView` + `NSGlassEffectView`
+/// (`contentView`-hosted icon layers) paired with `LiquidGlassLensSurfaceView` (Metal Fresnel rim).
 @MainActor
 public final class LiquidGlassTabBarView: NSView {
-    public override var isFlipped: Bool { true }
-
     private let items: [LiquidGlassTabItem]
     private var selectedIndex: Int = 0
     private var onSelect: ((Int, LiquidGlassTabItem) -> Void)?
 
-    private let outerGlassContainer: NSView
-    private let clearLensBackdrop: NSView?
-    private let iconsRow = NSStackView()
-    private var iconImageViews: [NSImageView] = []
-    private var lensView: LiquidGlassLensView?
-    private var cachedSource: LiquidGlassLensContentSource?
-    private let iconsMaskLayer = CAShapeLayer()
+    private let glassHostView: NSView
+    private let outerGlassView: NSView
+    private let restingBackdrop = NSView()
+    private let backdropView: NSView?
+    private let unlensedRow = NSStackView()
+    private let lensedRow = NSStackView()
+    private let unlensedMaskLayer = CAShapeLayer()
+    private var surfaceView: LiquidGlassLensSurfaceView?
 
     private var currentLensCenterX: CGFloat = 0
     private var targetLensCenterX: CGFloat = 0
@@ -50,16 +47,22 @@ public final class LiquidGlassTabBarView: NSView {
         self.onSelect = onSelect
 
         if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.style = .regular
-            glass.cornerRadius = 25
-            self.outerGlassContainer = glass
+            let container = NSGlassEffectContainerView()
+            container.spacing = 8
+            self.glassHostView = container
 
-            let clearGlass = NSGlassEffectView()
-            clearGlass.style = .clear
-            clearGlass.alphaValue = 0
-            self.clearLensBackdrop = clearGlass
+            let outer = NSGlassEffectView()
+            outer.style = .regular
+            outer.cornerRadius = 25
+            self.outerGlassView = outer
+
+            let clear = NSGlassEffectView()
+            clear.style = .clear
+            clear.alphaValue = 0
+            self.backdropView = clear
         } else {
+            self.glassHostView = NSView()
+
             let visual = NSVisualEffectView()
             visual.material = .hudWindow
             visual.blendingMode = .behindWindow
@@ -67,8 +70,8 @@ public final class LiquidGlassTabBarView: NSView {
             visual.wantsLayer = true
             visual.layer?.cornerRadius = 25
             visual.layer?.masksToBounds = true
-            self.outerGlassContainer = visual
-            self.clearLensBackdrop = nil
+            self.outerGlassView = visual
+            self.backdropView = nil
         }
 
         super.init(frame: .zero)
@@ -83,62 +86,114 @@ public final class LiquidGlassTabBarView: NSView {
     }
 
     private func setupSubviews() {
-        outerGlassContainer.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(outerGlassContainer)
+        glassHostView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glassHostView)
 
-        if let clearLensBackdrop {
-            clearLensBackdrop.wantsLayer = true
-            addSubview(clearLensBackdrop)
-        }
-
-        iconsRow.orientation = .horizontal
-        iconsRow.distribution = .fillEqually
-        iconsRow.spacing = 0
-        iconsRow.wantsLayer = true
-        iconsRow.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(iconsRow)
-
-        for (index, item) in items.enumerated() {
-            let imageView = NSImageView()
-            imageView.image = NSImage(systemSymbolName: item.symbolName, accessibilityDescription: item.title)
-            imageView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 17, weight: .medium)
-            imageView.contentTintColor = index == selectedIndex ? .systemBlue : .labelColor.withAlphaComponent(0.85)
-            imageView.imageAlignment = .alignCenter
-            iconImageViews.append(imageView)
-            iconsRow.addArrangedSubview(imageView)
-        }
-
-        if let lens = LiquidGlassLensView.make(frame: .zero) {
-            lens.translatesAutoresizingMaskIntoConstraints = false
-            // Place lens behind iconsRow at rest? We keep it above iconsRow and mask iconsRow inside lensRect when active,
-            // while at rest (interactionProgress == 0) lensView only draws the resting pill and we order iconsRow above it.
-            addSubview(lens)
-            self.lensView = lens
-
+        let hostContent = NSView()
+        hostContent.wantsLayer = true
+        hostContent.layer?.masksToBounds = false
+        if #available(macOS 26.0, *), let container = glassHostView as? NSGlassEffectContainerView {
+            container.contentView = hostContent
+        } else {
+            hostContent.translatesAutoresizingMaskIntoConstraints = false
+            glassHostView.addSubview(hostContent)
             NSLayoutConstraint.activate([
-                lens.leadingAnchor.constraint(equalTo: leadingAnchor),
-                lens.trailingAnchor.constraint(equalTo: trailingAnchor),
-                lens.topAnchor.constraint(equalTo: topAnchor, constant: -8),
-                lens.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 8)
+                hostContent.leadingAnchor.constraint(equalTo: glassHostView.leadingAnchor),
+                hostContent.trailingAnchor.constraint(equalTo: glassHostView.trailingAnchor),
+                hostContent.topAnchor.constraint(equalTo: glassHostView.topAnchor),
+                hostContent.bottomAnchor.constraint(equalTo: glassHostView.bottomAnchor)
+            ])
+        }
+
+        // 1. Outer bar (`NSGlassEffectView.regular`) with `restingBackdrop` + `unlensedRow` inside its `contentView`
+        outerGlassView.translatesAutoresizingMaskIntoConstraints = false
+        hostContent.addSubview(outerGlassView)
+
+        let outerContent = NSView()
+        outerContent.wantsLayer = true
+        restingBackdrop.wantsLayer = true
+        restingBackdrop.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.13).cgColor
+        outerContent.addSubview(restingBackdrop)
+
+        configureIconStack(unlensedRow, tintColor: NSColor.labelColor.withAlphaComponent(0.85))
+        outerContent.addSubview(unlensedRow)
+
+        if #available(macOS 26.0, *), let glass = outerGlassView as? NSGlassEffectView {
+            glass.contentView = outerContent
+        } else {
+            outerContent.translatesAutoresizingMaskIntoConstraints = false
+            outerGlassView.addSubview(outerContent)
+            NSLayoutConstraint.activate([
+                outerContent.leadingAnchor.constraint(equalTo: outerGlassView.leadingAnchor),
+                outerContent.trailingAnchor.constraint(equalTo: outerGlassView.trailingAnchor),
+                outerContent.topAnchor.constraint(equalTo: outerGlassView.topAnchor),
+                outerContent.bottomAnchor.constraint(equalTo: outerGlassView.bottomAnchor)
+            ])
+        }
+
+        // 2. Active lens (`NSGlassEffectView.clear`) with `lensedRow` inside its `contentView`
+        if #available(macOS 26.0, *), let clearGlass = backdropView as? NSGlassEffectView {
+            clearGlass.wantsLayer = true
+            let clearContent = NSView()
+            clearContent.wantsLayer = true
+            clearContent.layer?.masksToBounds = true
+            configureIconStack(lensedRow, tintColor: .systemBlue, useAutoLayout: false)
+            clearContent.addSubview(lensedRow)
+            clearGlass.contentView = clearContent
+            hostContent.addSubview(clearGlass)
+        }
+
+        // 3. Metal specular Fresnel rim highlight
+        if let surface = LiquidGlassLensSurfaceView.make(frame: .zero) {
+            surface.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(surface)
+            self.surfaceView = surface
+            NSLayoutConstraint.activate([
+                surface.leadingAnchor.constraint(equalTo: leadingAnchor, constant: -10),
+                surface.trailingAnchor.constraint(equalTo: trailingAnchor, constant: 10),
+                surface.topAnchor.constraint(equalTo: topAnchor, constant: -10),
+                surface.bottomAnchor.constraint(equalTo: bottomAnchor, constant: 10)
             ])
         }
 
         NSLayoutConstraint.activate([
-            outerGlassContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
-            outerGlassContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
-            outerGlassContainer.topAnchor.constraint(equalTo: topAnchor),
-            outerGlassContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glassHostView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassHostView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassHostView.topAnchor.constraint(equalTo: topAnchor),
+            glassHostView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
-            iconsRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            iconsRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            iconsRow.topAnchor.constraint(equalTo: topAnchor),
-            iconsRow.bottomAnchor.constraint(equalTo: bottomAnchor)
+            outerGlassView.leadingAnchor.constraint(equalTo: hostContent.leadingAnchor),
+            outerGlassView.trailingAnchor.constraint(equalTo: hostContent.trailingAnchor),
+            outerGlassView.topAnchor.constraint(equalTo: hostContent.topAnchor),
+            outerGlassView.bottomAnchor.constraint(equalTo: hostContent.bottomAnchor),
+
+            unlensedRow.leadingAnchor.constraint(equalTo: outerContent.leadingAnchor, constant: 6),
+            unlensedRow.trailingAnchor.constraint(equalTo: outerContent.trailingAnchor, constant: -6),
+            unlensedRow.topAnchor.constraint(equalTo: outerContent.topAnchor),
+            unlensedRow.bottomAnchor.constraint(equalTo: outerContent.bottomAnchor)
         ])
+    }
+
+    private func configureIconStack(_ stack: NSStackView, tintColor: NSColor, useAutoLayout: Bool = true) {
+        stack.orientation = .horizontal
+        stack.distribution = .fillEqually
+        stack.spacing = 0
+        stack.wantsLayer = true
+        stack.translatesAutoresizingMaskIntoConstraints = !useAutoLayout
+
+        for item in items {
+            let imageView = NSImageView()
+            imageView.image = NSImage(systemSymbolName: item.symbolName, accessibilityDescription: item.title)
+            imageView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 17, weight: .medium)
+            imageView.contentTintColor = tintColor
+            imageView.imageAlignment = .alignCenter
+            stack.addArrangedSubview(imageView)
+        }
     }
 
     public override func layout() {
         super.layout()
-        if #available(macOS 26.0, *), let glass = outerGlassContainer as? NSGlassEffectView {
+        if #available(macOS 26.0, *), let glass = outerGlassView as? NSGlassEffectView {
             glass.cornerRadius = bounds.height * 0.5
         }
         let slotWidth = tabSlotWidth
@@ -147,7 +202,6 @@ public final class LiquidGlassTabBarView: NSView {
             currentLensCenterX = center
             targetLensCenterX = center
         }
-        refreshContentSource()
         renderLens()
     }
 
@@ -155,65 +209,90 @@ public final class LiquidGlassTabBarView: NSView {
         max(1, (bounds.width - 12) / CGFloat(max(1, items.count)))
     }
 
-    private func refreshContentSource() {
-        guard let lensView, let device = lensView.device, bounds.width > 0, bounds.height > 0 else { return }
-        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-        // Reset mask before capturing clean icons
-        iconsRow.layer?.mask = nil
-        let frameInLens = convert(iconsRow.frame, to: lensView)
-        cachedSource = LiquidGlassLensContentSource.capture(
-            view: iconsRow,
-            frameInLens: frameInLens,
-            device: device,
-            scale: scale
-        )
-    }
-
     private func renderLens() {
-        guard let lensView else { return }
         let slotWidth = tabSlotWidth
         let restingSize = CGSize(width: slotWidth - 6, height: max(20, bounds.height - 8))
         let activeSize = CGSize(width: slotWidth + 14, height: bounds.height + 10)
 
         let w = restingSize.width + (activeSize.width - restingSize.width) * interactionProgress
         let h = restingSize.height + (activeSize.height - restingSize.height) * interactionProgress
-        let centerY = lensView.bounds.height * 0.5
-        let lensRectInLens = CGRect(x: currentLensCenterX - w * 0.5, y: centerY - h * 0.5, width: w, height: h)
-        let lensRectInBar = convert(lensRectInLens, from: lensView)
+        let centerY = bounds.height * 0.5
+        let lensRect = CGRect(x: currentLensCenterX - w * 0.5, y: centerY - h * 0.5, width: w, height: h)
+        let lensCorner = min(w, h) * 0.5
 
-        if #available(macOS 26.0, *), let clearBackdrop = clearLensBackdrop as? NSGlassEffectView {
-            clearBackdrop.frame = lensRectInBar
-            clearBackdrop.cornerRadius = min(w, h) * 0.5
-            clearBackdrop.alphaValue = interactionProgress
+        // 1. Resting tinted pill (visible at rest, fades out during drag)
+        restingBackdrop.frame = lensRect
+        restingBackdrop.layer?.cornerRadius = lensCorner
+        restingBackdrop.alphaValue = max(0, 1 - interactionProgress * 1.1)
+
+        // 2. Active clear glass lens + lensed icons inside its contentView
+        if #available(macOS 26.0, *), let clearGlass = backdropView as? NSGlassEffectView {
+            clearGlass.frame = lensRect
+            clearGlass.cornerRadius = lensCorner
+            clearGlass.alphaValue = interactionProgress
+
+            // Position lensedRow inside clearGlass's contentView so its icons align 1:1 with unlensedRow
+            let iconsRectInBar = CGRect(x: 6, y: 0, width: bounds.width - 12, height: bounds.height)
+            let iconsRectInClear = CGRect(
+                x: iconsRectInBar.origin.x - lensRect.origin.x,
+                y: iconsRectInBar.origin.y - lensRect.origin.y,
+                width: iconsRectInBar.width,
+                height: iconsRectInBar.height
+            )
+            lensedRow.frame = iconsRectInClear
+            lensedRow.layoutSubtreeIfNeeded()
+            let mag = 1.0 + 0.16 * interactionProgress
+            let px = currentLensCenterX - iconsRectInBar.origin.x
+            let py = iconsRectInBar.height * 0.5
+            var transform = CATransform3DIdentity
+            transform = CATransform3DTranslate(transform, px, py, 0)
+            transform = CATransform3DScale(transform, mag, mag, 1)
+            transform = CATransform3DTranslate(transform, -px, -py, 0)
+            lensedRow.layer?.transform = transform
         }
 
-        // At rest: keep iconsRow cleanly above the resting pill with zero masking.
-        // Active: mask out iconsRow inside lensRect so the Metal shader refracts them cleanly without doubling.
-        if interactionProgress > 0.01 {
-            if let lensSuperview = lensView.superview {
-                lensSuperview.addSubview(lensView, positioned: .above, relativeTo: iconsRow)
+        // 3. Inverse-mask unlensedRow outside lensRect during drag; at rest keep unlensedRow unmasked & tint selected icon blue
+        for (i, subview) in unlensedRow.arrangedSubviews.enumerated() {
+            if let iv = subview as? NSImageView {
+                iv.contentTintColor = (interactionProgress <= 0.01 && i == selectedIndex)
+                    ? .systemBlue
+                    : NSColor.labelColor.withAlphaComponent(0.85)
             }
-            let maskBounds = iconsRow.bounds
-            let holeInIcons = convert(lensRectInBar, to: iconsRow)
-            let path = CGMutablePath()
-            path.addRect(maskBounds)
-            path.addRoundedRect(in: holeInIcons, cornerWidth: min(w, h) * 0.5, cornerHeight: min(w, h) * 0.5)
-            iconsMaskLayer.path = path
-            iconsMaskLayer.fillRule = .evenOdd
-            iconsRow.layer?.mask = iconsMaskLayer
+        }
+
+        if interactionProgress > 0.01 && unlensedRow.bounds.width > 0 && unlensedRow.bounds.height > 0 {
+            let holeInUnlensed = convert(lensRect, to: unlensedRow)
+            let unlensedPath = CGMutablePath()
+            unlensedPath.addRect(unlensedRow.bounds)
+            unlensedPath.addRoundedRect(in: holeInUnlensed, cornerWidth: lensCorner, cornerHeight: lensCorner)
+            unlensedMaskLayer.path = unlensedPath
+            unlensedMaskLayer.fillRule = .evenOdd
+            unlensedRow.layer?.mask = unlensedMaskLayer
         } else {
-            if let lensSuperview = lensView.superview {
-                lensSuperview.addSubview(lensView, positioned: .below, relativeTo: iconsRow)
-            }
-            iconsRow.layer?.mask = nil
+            unlensedRow.layer?.mask = nil
         }
 
-        lensView.update(
-            lensFrameTopLeft: lensRectInLens,
-            interactionProgress: interactionProgress,
-            restingTintColor: NSColor.labelColor.withAlphaComponent(0.14),
-            contentSource: cachedSource
-        )
+        // 4. Metal specular Fresnel rim highlight
+        if let surfaceView {
+            let lensInSurface = convert(lensRect, to: surfaceView)
+            let topLeftRect = CGRect(
+                x: lensInSurface.origin.x,
+                y: surfaceView.bounds.height - lensInSurface.maxY,
+                width: lensInSurface.width,
+                height: lensInSurface.height
+            )
+            surfaceView.update(lensFrameTopLeft: topLeftRect, interactionProgress: interactionProgress)
+        }
+    }
+
+    // MARK: - Debug / Preview Helper
+
+    public func setPreviewState(lensCenterX: CGFloat, interactionProgress: CGFloat) {
+        self.currentLensCenterX = lensCenterX
+        self.targetLensCenterX = lensCenterX
+        self.interactionProgress = interactionProgress
+        self.targetInteractionProgress = interactionProgress
+        renderLens()
     }
 
     // MARK: - Mouse Drag & Click
@@ -249,10 +328,6 @@ public final class LiquidGlassTabBarView: NSView {
     private func select(index: Int) {
         selectedIndex = index
         targetLensCenterX = 6 + (CGFloat(index) + 0.5) * tabSlotWidth
-        for (i, iv) in iconImageViews.enumerated() {
-            iv.contentTintColor = i == index ? .systemBlue : .labelColor.withAlphaComponent(0.85)
-        }
-        refreshContentSource()
         onSelect?(index, items[index])
     }
 
