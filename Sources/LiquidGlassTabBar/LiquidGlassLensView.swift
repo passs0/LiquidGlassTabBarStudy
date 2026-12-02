@@ -2,46 +2,93 @@ import AppKit
 import Metal
 import MetalKit
 
-/// Describes a view layer inside the tab bar that participates in the dual-pass lens effect
-/// (matching `TGUIKit.LiquidGlassLensContentSource` in Telegram macOS).
+/// Captures an `NSView` (e.g., the blue `lensedRow`) into a Retina `MTLTexture`
+/// with exact top-left coordinate mapping into `LiquidGlassLensSurfaceView`.
 @MainActor
-public struct LiquidGlassLensContentSource {
-    public let view: NSView
-    public let lensedTintColor: NSColor?
-    public let unlensedTintColor: NSColor?
-    public let lensedScale: CGFloat
+public struct LiquidGlassLensTexture {
+    public let texture: MTLTexture
+    public let contentFrameInSurface: CGRect
 
-    public init(
+    public static func capture(
         view: NSView,
-        lensedTintColor: NSColor?,
-        unlensedTintColor: NSColor?,
-        lensedScale: CGFloat = 1.18
-    ) {
-        self.view = view
-        self.lensedTintColor = lensedTintColor
-        self.unlensedTintColor = unlensedTintColor
-        self.lensedScale = lensedScale
+        frameInSurface: CGRect,
+        device: MTLDevice,
+        scale: CGFloat
+    ) -> LiquidGlassLensTexture? {
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let widthPx = max(1, Int(ceil(bounds.width * scale)))
+        let heightPx = max(1, Int(ceil(bounds.height * scale)))
+
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                data: nil,
+                width: widthPx,
+                height: heightPx,
+                bitsPerComponent: 8,
+                bytesPerRow: widthPx * 4,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return nil
+        }
+
+        ctx.scaleBy(x: scale, y: scale)
+        view.layoutSubtreeIfNeeded()
+        if let rep = view.bitmapImageRepForCachingDisplay(in: bounds) {
+            view.cacheDisplay(in: bounds, to: rep)
+            if let cg = rep.cgImage {
+                ctx.draw(cg, in: bounds)
+            }
+        }
+
+        guard let data = ctx.data else { return nil }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm,
+            width: widthPx,
+            height: heightPx,
+            mipmapped: false
+        )
+        descriptor.usage = [.shaderRead]
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        texture.replace(
+            region: MTLRegionMake2D(0, 0, widthPx, heightPx),
+            mipmapLevel: 0,
+            withBytes: data,
+            bytesPerRow: widthPx * 4
+        )
+        return LiquidGlassLensTexture(texture: texture, contentFrameInSurface: frameInSurface)
     }
 }
 
-/// Lightweight Metal specular rim + subtle chromatic edge surface for the active Liquid Glass lens
-/// (matching the `surfaceView` role in `TGUIKit.LiquidGlassLensView`).
+/// Metal lens surface reproducing Telegram macOS's optical rim refraction and RGB chromatic dispersion:
+/// - Flat crystal-clear interior (icons stay 1:1 stationary & razor-sharp)
+/// - Steep curved rim (`pow(rimT, 4.0)`) that bends & chromatically splits both the blue lensed icons
+///   and the outer bar's top/bottom edges, just like Telegram macOS's `LiquidGlassLensView`.
 @MainActor
 public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
     private struct SurfaceUniforms {
         var viewSize: SIMD2<Float>
-        var lensRect: SIMD4<Float>
+        var lensRect: SIMD4<Float>       // top-left coords in surfaceView
+        var contentRect: SIMD4<Float>    // top-left coords of lensedRow in surfaceView
+        var barRect: SIMD4<Float>        // top-left coords of outer bar in surfaceView
         var interactionProgress: Float
         var cornerRadius: Float
+        var barCornerRadius: Float
+        var _pad: Float = 0
     }
 
     private var commandQueue: MTLCommandQueue?
     private var pipelineState: MTLRenderPipelineState?
+    private var lensedTexture: LiquidGlassLensTexture?
     private var uniforms = SurfaceUniforms(
         viewSize: .zero,
         lensRect: .zero,
+        contentRect: .zero,
+        barRect: .zero,
         interactionProgress: 0,
-        cornerRadius: 20
+        cornerRadius: 20,
+        barCornerRadius: 25
     )
 
     public static func make(frame: CGRect) -> LiquidGlassLensSurfaceView? {
@@ -89,7 +136,13 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         }
     }
 
-    public func update(lensFrameTopLeft: CGRect, interactionProgress: CGFloat) {
+    public func update(
+        lensFrameTopLeft: CGRect,
+        barFrameTopLeft: CGRect,
+        interactionProgress: CGFloat,
+        lensedTexture: LiquidGlassLensTexture?
+    ) {
+        self.lensedTexture = lensedTexture
         uniforms.viewSize = SIMD2<Float>(Float(bounds.width), Float(bounds.height))
         uniforms.lensRect = SIMD4<Float>(
             Float(lensFrameTopLeft.origin.x),
@@ -97,8 +150,22 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
             Float(lensFrameTopLeft.width),
             Float(lensFrameTopLeft.height)
         )
+        let cf = lensedTexture?.contentFrameInSurface ?? barFrameTopLeft
+        uniforms.contentRect = SIMD4<Float>(
+            Float(cf.origin.x),
+            Float(cf.origin.y),
+            Float(cf.width),
+            Float(cf.height)
+        )
+        uniforms.barRect = SIMD4<Float>(
+            Float(barFrameTopLeft.origin.x),
+            Float(barFrameTopLeft.origin.y),
+            Float(barFrameTopLeft.width),
+            Float(barFrameTopLeft.height)
+        )
         uniforms.interactionProgress = Float(max(0, min(1, interactionProgress)))
         uniforms.cornerRadius = Float(min(lensFrameTopLeft.width, lensFrameTopLeft.height) * 0.5)
+        uniforms.barCornerRadius = Float(min(barFrameTopLeft.width, barFrameTopLeft.height) * 0.5)
         needsDisplay = true
     }
 
@@ -115,6 +182,9 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
 
         encoder.setRenderPipelineState(pipelineState)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SurfaceUniforms>.stride, index: 0)
+        if let texture = lensedTexture?.texture {
+            encoder.setFragmentTexture(texture, index: 0)
+        }
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.endEncoding()
         commandBuffer.present(drawable)
@@ -128,8 +198,12 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
     struct SurfaceUniforms {
         float2 viewSize;
         float4 lensRect;
+        float4 contentRect;
+        float4 barRect;
         float interactionProgress;
         float cornerRadius;
+        float barCornerRadius;
+        float _pad;
     };
 
     struct VertexOut {
@@ -161,13 +235,32 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
     }
 
+    float4 sampleContent(texture2d<float> tex, sampler s, float2 pixelPos, float4 contentRect) {
+        float2 uv = (pixelPos - contentRect.xy) / max(contentRect.zw, float2(1.0));
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+            return float4(0.0);
+        }
+        return tex.sample(s, uv);
+    }
+
+    float sampleBarRim(float2 pixelPos, float4 barRect, float barCorner) {
+        float2 barCenter = barRect.xy + barRect.zw * 0.5;
+        float2 barHalf = barRect.zw * 0.5;
+        float d = sdRoundedBox(pixelPos - barCenter, barHalf, barCorner);
+        // Crisp 1.2pt outer bar highlight line
+        return exp(-abs(d) * 1.45) * 0.42;
+    }
+
     fragment float4 surfaceFragment(
         VertexOut in [[stage_in]],
-        constant SurfaceUniforms &u [[buffer(0)]]
+        constant SurfaceUniforms &u [[buffer(0)]],
+        texture2d<float> contentTex [[texture(0)]]
     ) {
         if (u.interactionProgress <= 0.005) {
             return float4(0.0);
         }
+
+        constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::linear);
 
         float2 pixelPos = in.uv * u.viewSize;
         float2 lensCenter = u.lensRect.xy + u.lensRect.zw * 0.5;
@@ -180,13 +273,37 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
             return float4(0.0);
         }
 
-        // Crisp 1.5pt specular Fresnel rim highlight (no milky haze across the center)
-        float rimDist = abs(sdf);
-        float rimBand = exp(-rimDist * 2.4);
-        float verticalBias = 0.45 + 0.55 * abs(normalize(rel + float2(0.0, 0.0001)).y);
-        float alpha = rimBand * verticalBias * 0.28 * u.interactionProgress * inside;
+        // Normalized radial distance from center (0) to lens edge (1)
+        float minHalf = max(min(halfSize.x, halfSize.y), 1.0);
+        float rimT = clamp(1.0 - (-sdf / minHalf), 0.0, 1.0);
+        float active = u.interactionProgress;
 
-        return float4(1.0, 1.0, 1.0, alpha);
+        // Steep optical rim curve: flat 1:1 in center, radial bend & RGB dispersion at rim
+        float rimBend = pow(rimT, 3.6) * active;
+        float2 dir = length(rel) > 0.001 ? normalize(rel) : float2(0.0);
+        float2 refractPx = -dir * (rimBend * 7.5);
+        float2 caPx = dir * (pow(rimT, 3.2) * 1.8 * active);
+
+        // Refract + RGB-split the blue lensed icons while preserving solid blue core
+        float4 rIcon = sampleContent(contentTex, s, pixelPos + refractPx + caPx, u.contentRect);
+        float4 gIcon = sampleContent(contentTex, s, pixelPos + refractPx, u.contentRect);
+        float4 bIcon = sampleContent(contentTex, s, pixelPos + refractPx - caPx, u.contentRect);
+        float iconA = max(gIcon.a, max(rIcon.a, bIcon.a) * 0.75);
+        float3 iconRGB = mix(gIcon.rgb, float3(rIcon.r, gIcon.g, bIcon.b), 0.65);
+
+        // Refract + RGB-split the outer bar's top/bottom edges inside the lens
+        float rBar = sampleBarRim(pixelPos + refractPx + caPx, u.barRect, u.barCornerRadius);
+        float gBar = sampleBarRim(pixelPos + refractPx, u.barRect, u.barCornerRadius);
+        float bBar = sampleBarRim(pixelPos + refractPx - caPx, u.barRect, u.barCornerRadius);
+        float3 barRimRGB = float3(rBar, gBar, bBar);
+
+        // Specular Fresnel glass border + subtle dark rim edge
+        float edgeGlow = exp(-abs(sdf) * 2.0) * (0.20 + 0.35 * abs(dir.y)) * active;
+        float darkRim = exp(-abs(sdf + 0.5) * 3.0) * 0.25 * active;
+
+        float3 outRGB = iconRGB + barRimRGB + float3(edgeGlow) - float3(darkRim * (1.0 - iconA));
+        float outA = max(iconA, max(max(rBar, bBar), max(edgeGlow, darkRim))) * inside;
+        return float4(clamp(outRGB, 0.0, 1.0), clamp(outA, 0.0, 1.0));
     }
     """
 }

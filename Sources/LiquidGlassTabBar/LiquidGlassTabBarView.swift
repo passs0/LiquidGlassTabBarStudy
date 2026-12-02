@@ -29,6 +29,7 @@ public final class LiquidGlassTabBarView: NSView {
     private let lensedRow = NSStackView()
     private let unlensedMaskLayer = CAShapeLayer()
     private var surfaceView: LiquidGlassLensSurfaceView?
+    private var cachedLensedTexture: LiquidGlassLensTexture?
 
     private var currentLensCenterX: CGFloat = 0
     private var targetLensCenterX: CGFloat = 0
@@ -137,12 +138,7 @@ public final class LiquidGlassTabBarView: NSView {
         // 2. Active lens (`NSGlassEffectView.clear`) with `lensedRow` inside its `contentView`
         if #available(macOS 26.0, *), let clearGlass = backdropView as? NSGlassEffectView {
             clearGlass.wantsLayer = true
-            let clearContent = NSView()
-            clearContent.wantsLayer = true
-            clearContent.layer?.masksToBounds = true
             configureIconStack(lensedRow, tintColor: .systemBlue, useAutoLayout: false)
-            clearContent.addSubview(lensedRow)
-            clearGlass.contentView = clearContent
             hostContent.addSubview(clearGlass)
         }
 
@@ -205,7 +201,30 @@ public final class LiquidGlassTabBarView: NSView {
             currentLensCenterX = center
             targetLensCenterX = center
         }
+        refreshLensedTexture()
         renderLens()
+    }
+
+    private func refreshLensedTexture() {
+        guard let surfaceView, let device = surfaceView.device, bounds.width > 12, bounds.height > 0 else { return }
+        let iconsFrameInBar = CGRect(x: 6, y: 0, width: bounds.width - 12, height: bounds.height)
+        lensedRow.frame = iconsFrameInBar
+        lensedRow.layoutSubtreeIfNeeded()
+
+        let iconsInSurface = convert(iconsFrameInBar, to: surfaceView)
+        let topLeftIconsRect = CGRect(
+            x: iconsInSurface.origin.x,
+            y: surfaceView.bounds.height - iconsInSurface.maxY,
+            width: iconsInSurface.width,
+            height: iconsInSurface.height
+        )
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        cachedLensedTexture = LiquidGlassLensTexture.capture(
+            view: lensedRow,
+            frameInSurface: topLeftIconsRect,
+            device: device,
+            scale: scale
+        )
     }
 
     private var tabSlotWidth: CGFloat {
@@ -244,18 +263,6 @@ public final class LiquidGlassTabBarView: NSView {
             clearGlass.frame = flexedLensRect
             clearGlass.cornerRadius = flexedCorner
             clearGlass.alphaValue = interactionProgress
-
-            // Keep lensedRow stationary 1:1 with unlensedRow (no radial translation/movement)
-            let iconsRectInBar = CGRect(x: 6, y: 0, width: bounds.width - 12, height: bounds.height)
-            let iconsRectInClear = CGRect(
-                x: iconsRectInBar.origin.x - flexedLensRect.origin.x,
-                y: iconsRectInBar.origin.y - flexedLensRect.origin.y,
-                width: iconsRectInBar.width,
-                height: iconsRectInBar.height
-            )
-            lensedRow.frame = iconsRectInClear
-            lensedRow.layoutSubtreeIfNeeded()
-            lensedRow.layer?.transform = CATransform3DIdentity
         }
 
         // 3. Inverse-mask unlensedRow outside flexedLensRect during drag; at rest keep unlensedRow unmasked & tint selected icon blue
@@ -279,16 +286,31 @@ public final class LiquidGlassTabBarView: NSView {
             unlensedRow.layer?.mask = nil
         }
 
-        // 4. Metal specular Fresnel rim highlight
+        // 4. Metal optical refraction + RGB chromatic dispersion over lensed icons & outer bar edges
         if let surfaceView {
+            if cachedLensedTexture == nil {
+                refreshLensedTexture()
+            }
             let lensInSurface = convert(flexedLensRect, to: surfaceView)
-            let topLeftRect = CGRect(
+            let lensTopLeft = CGRect(
                 x: lensInSurface.origin.x,
                 y: surfaceView.bounds.height - lensInSurface.maxY,
                 width: lensInSurface.width,
                 height: lensInSurface.height
             )
-            surfaceView.update(lensFrameTopLeft: topLeftRect, interactionProgress: interactionProgress)
+            let barInSurface = convert(bounds, to: surfaceView)
+            let barTopLeft = CGRect(
+                x: barInSurface.origin.x,
+                y: surfaceView.bounds.height - barInSurface.maxY,
+                width: barInSurface.width,
+                height: barInSurface.height
+            )
+            surfaceView.update(
+                lensFrameTopLeft: lensTopLeft,
+                barFrameTopLeft: barTopLeft,
+                interactionProgress: interactionProgress,
+                lensedTexture: cachedLensedTexture
+            )
         }
     }
 
