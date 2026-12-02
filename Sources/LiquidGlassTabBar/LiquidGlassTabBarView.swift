@@ -382,7 +382,8 @@ public final class LiquidGlassTabBarView: NSView {
             let t = CGFloat(i) / CGFloat(steps)
             let x = minX + (maxX - minX) * t
             let d = abs(x - lensCenterX) / max(lensHalfWidth, 1)
-            let dip = d < 1 ? (0.5 * (1 + cos(d * .pi)) * pinchAmount) : 0
+            let taper = min(1, (x - minX) / 14) * min(1, (maxX - x) / 14)
+            let dip = d < 1 ? (0.5 * (1 + cos(d * .pi)) * pinchAmount * taper) : 0
             path.addLine(to: CGPoint(x: x, y: bounds.height - dip))
         }
         path.addArc(center: CGPoint(x: bounds.width - r, y: r), radius: r, startAngle: .pi * 0.5, endAngle: -.pi * 0.5, clockwise: true)
@@ -391,7 +392,8 @@ public final class LiquidGlassTabBarView: NSView {
             let t = CGFloat(i) / CGFloat(steps)
             let x = minX + (maxX - minX) * t
             let d = abs(x - lensCenterX) / max(lensHalfWidth, 1)
-            let dip = d < 1 ? (0.5 * (1 + cos(d * .pi)) * pinchAmount) : 0
+            let taper = min(1, (x - minX) / 14) * min(1, (maxX - x) / 14)
+            let dip = d < 1 ? (0.5 * (1 + cos(d * .pi)) * pinchAmount * taper) : 0
             path.addLine(to: CGPoint(x: x, y: dip))
         }
         path.addArc(center: CGPoint(x: r, y: r), radius: r, startAngle: -.pi * 0.5, endAngle: -.pi, clockwise: true)

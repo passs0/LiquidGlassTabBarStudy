@@ -247,8 +247,10 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         float2 barCenter = barRect.xy + barRect.zw * 0.5;
         float2 barHalf = barRect.zw * 0.5;
         float d = sdRoundedBox(pixelPos - barCenter, barHalf, barCorner);
-        // Crisp 1.4pt outer bar highlight line
-        return exp(-abs(d) * 1.25) * 0.55;
+        // Bright caustic bloom along the outer bar's top/bottom edges inside the lens
+        float core = exp(-abs(d) * 0.95) * 0.95;
+        float halo = exp(-abs(d) * 0.35) * 0.30;
+        return core + halo;
     }
 
     fragment float4 surfaceFragment(
@@ -297,26 +299,40 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         );
         float3 iconRGB = mix(gIcon.rgb, dispersed, 0.70);
 
-        // Refract + RGB-split the outer bar's top/bottom edges inward (pinch/shrink look)
-        float2 barRefractPx = dir * (rimBend * 11.0);
-        float rBar = sampleBarRim(pixelPos + barRefractPx + caPx, u.barRect, u.barCornerRadius);
+        // Refract + RGB-split the outer bar's top/bottom edges inward (caustic glow inside lens)
+        float2 caBarPx = dir * (pow(rimT, 2.6) * 2.8 * active);
+        float2 barRefractPx = dir * (rimBend * 12.0);
+        float rBar = sampleBarRim(pixelPos + barRefractPx + caBarPx, u.barRect, u.barCornerRadius);
         float gBar = sampleBarRim(pixelPos + barRefractPx, u.barRect, u.barCornerRadius);
-        float bBar = sampleBarRim(pixelPos + barRefractPx - caPx, u.barRect, u.barCornerRadius);
-        float3 barRimRGB = float3(rBar, gBar, bBar);
+        float bBar = sampleBarRim(pixelPos + barRefractPx - caBarPx, u.barRect, u.barCornerRadius);
+        float3 barRimRGB = float3(rBar, gBar, bBar) * (0.45 + 0.85 * rimT);
 
-        // Clear interior + crisp bright specular Fresnel rim & subtle chromatic glass edge
-        float edgeGlow = exp(-abs(sdf) * 1.30) * (0.44 + 0.56 * abs(dir.y)) * active;
-        float sharpBorder = exp(-abs(sdf + 0.35) * 2.8) * 0.62 * active;
-        float innerGlass = 0.04 * active * (1.0 - rimT * 0.6);
+        // 3D Liquid Glass lighting:
+        // 1) Broad soft meniscus/bevel glow (6pt inward) with directional top-left + bottom-right key/bounce light
+        float innerDist = max(0.0, -sdf);
+        float bevelBand = exp(-innerDist * 0.38) * smoothstep(0.0, 1.5, innerDist);
+        float keyLight = max(0.0, dot(dir, normalize(float2(-0.35, -0.94))));
+        float bounceLight = max(0.0, dot(dir, normalize(float2(0.35, 0.94))));
+        float directional = 0.25 + 0.95 * pow(keyLight, 1.6) + 0.70 * pow(bounceLight, 1.8);
+        float meniscusGlow = bevelBand * directional * 0.52 * active;
 
-        float3 rimTint = float3(
-            edgeGlow * (1.0 + 0.15 * dir.x),
-            edgeGlow,
-            edgeGlow * (1.0 - 0.15 * dir.x)
-        ) + float3(sharpBorder);
+        // 2) Crisp specular Fresnel rim + iridescent chromatic dispersion along the outer edge
+        float edgeGlow = exp(-abs(sdf) * 1.25) * (0.38 + 0.62 * abs(dir.y)) * active;
+        float sharpBorder = exp(-abs(sdf + 0.45) * 2.6) * (0.45 + 0.45 * directional) * active;
 
-        float3 outRGB = iconRGB + barRimRGB * 0.75 + rimTint;
-        float outA = max(iconA, max(max(rBar, bBar) * 0.75, max(edgeGlow + sharpBorder * 0.7, innerGlass))) * inside;
+        // Subtle chromatic dispersion on the glass bevel (warm/cyan shift across the lens arc)
+        float dispersionPhase = dir.x * 0.65 + dir.y * 0.35;
+        float3 prismTint = float3(
+            1.0 + 0.28 * dispersionPhase,
+            1.0 - 0.06 * abs(dispersionPhase),
+            1.0 - 0.28 * dispersionPhase
+        );
+
+        float3 glassLightRGB = prismTint * (meniscusGlow + edgeGlow * 0.85) + float3(sharpBorder);
+        float glassAlpha = max(meniscusGlow + edgeGlow * 0.8, sharpBorder * 0.85);
+
+        float3 outRGB = iconRGB + barRimRGB * 0.90 + glassLightRGB;
+        float outA = max(iconA, max(max(rBar, bBar) * 0.80, glassAlpha)) * inside;
         return float4(clamp(outRGB, 0.0, 1.0), clamp(outA, 0.0, 1.0));
     }
     """
