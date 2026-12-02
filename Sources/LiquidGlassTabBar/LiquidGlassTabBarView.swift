@@ -230,11 +230,13 @@ public final class LiquidGlassTabBarView: NSView {
 
         // 2. Active clear glass lens + lensed icons inside its contentView + UIKit flex squash/stretch
         let flex = flexAnimator.flex
+        let flexedWidth = lensRect.width * flex.scaleX
+        let flexedHeight = lensRect.height * flex.scaleY
         let flexedLensRect = CGRect(
-            x: lensRect.midX - (lensRect.width * flex.scaleX) * 0.5 + flex.driftX,
-            y: lensRect.midY - (lensRect.height * flex.scaleY) * 0.5 + flex.driftY,
-            width: lensRect.width * flex.scaleX,
-            height: lensRect.height * flex.scaleY
+            x: currentLensCenterX - flexedWidth * 0.5 + flex.driftX,
+            y: centerY - flexedHeight * 0.5 + flex.driftY,
+            width: flexedWidth,
+            height: flexedHeight
         )
         let flexedCorner = min(flexedLensRect.width, flexedLensRect.height) * 0.5
 
@@ -243,7 +245,7 @@ public final class LiquidGlassTabBarView: NSView {
             clearGlass.cornerRadius = flexedCorner
             clearGlass.alphaValue = interactionProgress
 
-            // Position lensedRow inside clearGlass's contentView so its icons align 1:1 with unlensedRow
+            // Keep lensedRow stationary 1:1 with unlensedRow (no radial translation/movement)
             let iconsRectInBar = CGRect(x: 6, y: 0, width: bounds.width - 12, height: bounds.height)
             let iconsRectInClear = CGRect(
                 x: iconsRectInBar.origin.x - flexedLensRect.origin.x,
@@ -253,14 +255,7 @@ public final class LiquidGlassTabBarView: NSView {
             )
             lensedRow.frame = iconsRectInClear
             lensedRow.layoutSubtreeIfNeeded()
-            let mag = 1.0 + 0.16 * interactionProgress
-            let px = currentLensCenterX - iconsRectInBar.origin.x
-            let py = iconsRectInBar.height * 0.5
-            var transform = CATransform3DIdentity
-            transform = CATransform3DTranslate(transform, px, py, 0)
-            transform = CATransform3DScale(transform, mag, mag, 1)
-            transform = CATransform3DTranslate(transform, -px, -py, 0)
-            lensedRow.layer?.transform = transform
+            lensedRow.layer?.transform = CATransform3DIdentity
         }
 
         // 3. Inverse-mask unlensedRow outside flexedLensRect during drag; at rest keep unlensedRow unmasked & tint selected icon blue

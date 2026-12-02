@@ -31,35 +31,37 @@ struct DemoContentView: View {
     let previewDrag = CommandLine.arguments.contains("--preview-drag")
 
     private let items = [
-        LiquidGlassTabItem(id: "contacts", title: "Contacts", symbolName: "person.circle"),
+        LiquidGlassTabItem(id: "contacts", title: "Contacts", symbolName: "person"),
         LiquidGlassTabItem(id: "calls", title: "Calls", symbolName: "phone"),
-        LiquidGlassTabItem(id: "chats", title: "Chats", symbolName: "bubble.left.and.bubble.right.fill"),
+        LiquidGlassTabItem(id: "chats", title: "Chats", symbolName: "bubble.left.and.bubble.right"),
         LiquidGlassTabItem(id: "settings", title: "Settings", symbolName: "gearshape")
     ]
 
     var body: some View {
         ZStack(alignment: .bottom) {
             ScrollView {
-                VStack(spacing: 14) {
-                    ForEach(0..<12, id: \.self) { index in
-                        RoundedRectangle(cornerRadius: 16)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color(hue: Double(index) / 12.0, saturation: 0.55, brightness: 0.35),
-                                        Color(hue: Double((index + 3) % 12) / 12.0, saturation: 0.45, brightness: 0.20)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(height: 110)
-                            .overlay(alignment: .leading) {
-                                Text("Tab: \(items[selectedIndex].title) — Row \(index + 1)")
-                                    .font(.headline)
-                                    .foregroundStyle(.white.opacity(0.9))
-                                    .padding()
+                VStack(spacing: 10) {
+                    ForEach(0..<10, id: \.self) { index in
+                        HStack(spacing: 12) {
+                            Circle()
+                                .fill(Color.white.opacity(0.10))
+                                .frame(width: 42, height: 42)
+                            VStack(alignment: .leading, spacing: 6) {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(Color.white.opacity(0.16))
+                                    .frame(width: 130, height: 12)
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(Color.white.opacity(0.08))
+                                    .frame(width: 210, height: 10)
                             }
+                            Spacer()
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14)
+                                .fill(Color.white.opacity(0.05))
+                        )
                     }
                 }
                 .padding(.horizontal, 16)
