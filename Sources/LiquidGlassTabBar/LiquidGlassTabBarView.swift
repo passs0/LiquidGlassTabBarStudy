@@ -36,6 +36,9 @@ public final class LiquidGlassTabBarView: NSView {
     private var targetInteractionProgress: CGFloat = 0
     private var animationTimer: Timer?
     private var isDragging = false
+    private var lastFrameTime: CFTimeInterval = 0
+    private var lensMotion = LiquidLensMotion()
+    private var flexAnimator = LiquidLensFlexAnimator()
 
     public init(
         items: [LiquidGlassTabItem],
@@ -225,17 +228,26 @@ public final class LiquidGlassTabBarView: NSView {
         restingBackdrop.layer?.cornerRadius = lensCorner
         restingBackdrop.alphaValue = max(0, 1 - interactionProgress * 1.1)
 
-        // 2. Active clear glass lens + lensed icons inside its contentView
+        // 2. Active clear glass lens + lensed icons inside its contentView + UIKit flex squash/stretch
+        let flex = flexAnimator.flex
+        let flexedLensRect = CGRect(
+            x: lensRect.midX - (lensRect.width * flex.scaleX) * 0.5 + flex.driftX,
+            y: lensRect.midY - (lensRect.height * flex.scaleY) * 0.5 + flex.driftY,
+            width: lensRect.width * flex.scaleX,
+            height: lensRect.height * flex.scaleY
+        )
+        let flexedCorner = min(flexedLensRect.width, flexedLensRect.height) * 0.5
+
         if #available(macOS 26.0, *), let clearGlass = backdropView as? NSGlassEffectView {
-            clearGlass.frame = lensRect
-            clearGlass.cornerRadius = lensCorner
+            clearGlass.frame = flexedLensRect
+            clearGlass.cornerRadius = flexedCorner
             clearGlass.alphaValue = interactionProgress
 
             // Position lensedRow inside clearGlass's contentView so its icons align 1:1 with unlensedRow
             let iconsRectInBar = CGRect(x: 6, y: 0, width: bounds.width - 12, height: bounds.height)
             let iconsRectInClear = CGRect(
-                x: iconsRectInBar.origin.x - lensRect.origin.x,
-                y: iconsRectInBar.origin.y - lensRect.origin.y,
+                x: iconsRectInBar.origin.x - flexedLensRect.origin.x,
+                y: iconsRectInBar.origin.y - flexedLensRect.origin.y,
                 width: iconsRectInBar.width,
                 height: iconsRectInBar.height
             )
@@ -251,7 +263,7 @@ public final class LiquidGlassTabBarView: NSView {
             lensedRow.layer?.transform = transform
         }
 
-        // 3. Inverse-mask unlensedRow outside lensRect during drag; at rest keep unlensedRow unmasked & tint selected icon blue
+        // 3. Inverse-mask unlensedRow outside flexedLensRect during drag; at rest keep unlensedRow unmasked & tint selected icon blue
         for (i, subview) in unlensedRow.arrangedSubviews.enumerated() {
             if let iv = subview as? NSImageView {
                 iv.contentTintColor = (interactionProgress <= 0.01 && i == selectedIndex)
@@ -261,10 +273,10 @@ public final class LiquidGlassTabBarView: NSView {
         }
 
         if interactionProgress > 0.01 && unlensedRow.bounds.width > 0 && unlensedRow.bounds.height > 0 {
-            let holeInUnlensed = convert(lensRect, to: unlensedRow)
+            let holeInUnlensed = convert(flexedLensRect, to: unlensedRow)
             let unlensedPath = CGMutablePath()
             unlensedPath.addRect(unlensedRow.bounds)
-            unlensedPath.addRoundedRect(in: holeInUnlensed, cornerWidth: lensCorner, cornerHeight: lensCorner)
+            unlensedPath.addRoundedRect(in: holeInUnlensed, cornerWidth: flexedCorner, cornerHeight: flexedCorner)
             unlensedMaskLayer.path = unlensedPath
             unlensedMaskLayer.fillRule = .evenOdd
             unlensedRow.layer?.mask = unlensedMaskLayer
@@ -274,7 +286,7 @@ public final class LiquidGlassTabBarView: NSView {
 
         // 4. Metal specular Fresnel rim highlight
         if let surfaceView {
-            let lensInSurface = convert(lensRect, to: surfaceView)
+            let lensInSurface = convert(flexedLensRect, to: surfaceView)
             let topLeftRect = CGRect(
                 x: lensInSurface.origin.x,
                 y: surfaceView.bounds.height - lensInSurface.maxY,
@@ -333,6 +345,7 @@ public final class LiquidGlassTabBarView: NSView {
 
     private func startAnimationLoop() {
         guard animationTimer == nil else { return }
+        lastFrameTime = CACurrentMediaTime()
         animationTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.stepAnimation()
@@ -341,18 +354,33 @@ public final class LiquidGlassTabBarView: NSView {
     }
 
     private func stepAnimation() {
+        let now = CACurrentMediaTime()
+        let dt = max(1.0 / 240.0, min(now - lastFrameTime, 0.05))
+        lastFrameTime = now
+
         let xAlpha: CGFloat = isDragging ? 0.45 : 0.22
         let pAlpha: CGFloat = 0.22
         currentLensCenterX += (targetLensCenterX - currentLensCenterX) * xAlpha
         interactionProgress += (targetInteractionProgress - interactionProgress) * pAlpha
 
+        let slotWidth = tabSlotWidth
+        let lensSize = CGSize(width: slotWidth + 14, height: bounds.height + 10)
+        lensMotion.add(position: CGPoint(x: currentLensCenterX, y: bounds.height * 0.5), timestamp: now)
+        let flexTarget = (isDragging || interactionProgress > 0.05)
+            ? LiquidLensFlex.target(size: lensSize, velocity: lensMotion.velocity, acceleration: lensMotion.acceleration)
+            : .identity
+        flexAnimator.step(toward: flexTarget, size: lensSize, isTracking: isDragging, deltaTime: dt)
+
         renderLens()
 
         if !isDragging &&
             abs(targetLensCenterX - currentLensCenterX) < 0.25 &&
-            abs(targetInteractionProgress - interactionProgress) < 0.01 {
+            abs(targetInteractionProgress - interactionProgress) < 0.01 &&
+            flexAnimator.isSettled {
             currentLensCenterX = targetLensCenterX
             interactionProgress = targetInteractionProgress
+            flexAnimator.reset()
+            lensMotion.reset()
             renderLens()
             animationTimer?.invalidate()
             animationTimer = nil
