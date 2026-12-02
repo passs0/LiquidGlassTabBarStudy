@@ -58,7 +58,7 @@ public final class LiquidGlassTabBarView: NSView {
 
         let visual = NSVisualEffectView()
         visual.material = .popover
-        visual.blendingMode = .behindWindow
+        visual.blendingMode = .withinWindow
         visual.state = .active
         visual.wantsLayer = true
         self.outerGlassView = visual
@@ -310,7 +310,7 @@ public final class LiquidGlassTabBarView: NSView {
         }
 
         let outerBounds = bounds
-        let activePinch = interactionProgress > 0.01 ? 9.0 * interactionProgress : 0.0
+        let activePinch = interactionProgress > 0.01 ? 4.5 * interactionProgress : 0.0
         let lensCenterInOuter = currentLensCenterX
         if outerBounds.width > 0 && outerBounds.height > 0 {
             let pinchPath = pinchedOuterBarPath(

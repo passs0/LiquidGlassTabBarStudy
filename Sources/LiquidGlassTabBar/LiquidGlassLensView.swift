@@ -270,11 +270,11 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         float rimT = clamp(1.0 - (-sdf / minHalf), 0.0, 1.0);
         float active = u.interactionProgress;
 
-        // Steep optical rim curve: flat 1:1 in center, radial bend & RGB dispersion at rim
+        // Steep optical rim curve: flat 1:1 in center, subtle radial bend & RGB dispersion at rim
         float rimBend = pow(rimT, 3.6) * active;
         float2 dir = length(rel) > 0.001 ? normalize(rel) : float2(0.0);
-        float2 refractPx = -dir * (rimBend * 7.5);
-        float2 caPx = dir * (pow(rimT, 3.2) * 1.8 * active);
+        float2 refractPx = -dir * (rimBend * 5.0);
+        float2 caPx = dir * (pow(rimT, 3.2) * 1.2 * active);
 
         // Refract + RGB-split the blue lensed icons without washing out systemBlue
         float4 rIcon = sampleContent(contentTex, s, pixelPos + refractPx + caPx, u.contentRect);
