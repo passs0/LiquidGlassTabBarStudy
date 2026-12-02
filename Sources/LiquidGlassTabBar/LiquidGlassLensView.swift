@@ -247,8 +247,8 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         float2 barCenter = barRect.xy + barRect.zw * 0.5;
         float2 barHalf = barRect.zw * 0.5;
         float d = sdRoundedBox(pixelPos - barCenter, barHalf, barCorner);
-        // Crisp 1.2pt outer bar highlight line
-        return exp(-abs(d) * 1.45) * 0.42;
+        // Crisp 1.4pt outer bar highlight line
+        return exp(-abs(d) * 1.25) * 0.55;
     }
 
     fragment float4 surfaceFragment(
@@ -298,7 +298,7 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
         float3 iconRGB = mix(gIcon.rgb, dispersed, 0.70);
 
         // Refract + RGB-split the outer bar's top/bottom edges inward (pinch/shrink look)
-        float2 barRefractPx = dir * (rimBend * 6.5);
+        float2 barRefractPx = dir * (rimBend * 11.0);
         float rBar = sampleBarRim(pixelPos + barRefractPx + caPx, u.barRect, u.barCornerRadius);
         float gBar = sampleBarRim(pixelPos + barRefractPx, u.barRect, u.barCornerRadius);
         float bBar = sampleBarRim(pixelPos + barRefractPx - caPx, u.barRect, u.barCornerRadius);

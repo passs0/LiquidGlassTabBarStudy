@@ -28,6 +28,7 @@ public final class LiquidGlassTabBarView: NSView {
     private let unlensedRow = NSStackView()
     private let lensedRow = NSStackView()
     private let unlensedMaskLayer = CAShapeLayer()
+    private let outerBarMaskLayer = CAShapeLayer()
     private var surfaceView: LiquidGlassLensSurfaceView?
     private var cachedLensedTexture: LiquidGlassLensTexture?
 
@@ -306,8 +307,18 @@ public final class LiquidGlassTabBarView: NSView {
             unlensedMaskLayer.path = unlensedPath
             unlensedMaskLayer.fillRule = .evenOdd
             unlensedRow.layer?.mask = unlensedMaskLayer
+
+            // Punch out flexedLensRect from outerGlassView so the flat unpinched bar edge doesn't show through the lens
+            let holeInOuter = convert(flexedLensRect, to: outerGlassView)
+            let outerPath = CGMutablePath()
+            outerPath.addRect(outerGlassView.bounds)
+            outerPath.addRoundedRect(in: holeInOuter, cornerWidth: flexedCorner, cornerHeight: flexedCorner)
+            outerBarMaskLayer.path = outerPath
+            outerBarMaskLayer.fillRule = .evenOdd
+            outerGlassView.layer?.mask = outerBarMaskLayer
         } else {
             unlensedRow.layer?.mask = nil
+            outerGlassView.layer?.mask = nil
         }
 
         // 4. Metal optical refraction + RGB chromatic dispersion over lensed icons & outer bar edges
