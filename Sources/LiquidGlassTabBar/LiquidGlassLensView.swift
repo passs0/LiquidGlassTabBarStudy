@@ -180,11 +180,11 @@ public final class LiquidGlassLensSurfaceView: MTKView, MTKViewDelegate {
             return float4(0.0);
         }
 
-        // Specular Fresnel rim highlight (stronger at top & bottom edges)
+        // Crisp 1.5pt specular Fresnel rim highlight (no milky haze across the center)
         float rimDist = abs(sdf);
-        float rimBand = exp(-rimDist * 0.85);
-        float verticalBias = 0.55 + 0.45 * abs(normalize(rel + float2(0.0, 0.0001)).y);
-        float alpha = rimBand * verticalBias * 0.34 * u.interactionProgress * inside;
+        float rimBand = exp(-rimDist * 2.4);
+        float verticalBias = 0.45 + 0.55 * abs(normalize(rel + float2(0.0, 0.0001)).y);
+        float alpha = rimBand * verticalBias * 0.28 * u.interactionProgress * inside;
 
         return float4(1.0, 1.0, 1.0, alpha);
     }

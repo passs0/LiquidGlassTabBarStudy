@@ -73,6 +73,7 @@ struct DemoContentView: View {
         }
         .frame(minWidth: 380, minHeight: 580)
         .background(Color(nsColor: .windowBackgroundColor))
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -80,6 +81,7 @@ struct DemoContentView: View {
 struct LiquidGlassDemoApp: App {
     init() {
         NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
